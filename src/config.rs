@@ -28,6 +28,10 @@ pub struct Config {
     pub notifications: bool,
     /// Interface language: English by default, Chinese selectable at runtime.
     pub language: Lang,
+    /// Tray > Held-speed group > "自动检测并切换 / Auto detect & switch".
+    /// true = GSI picks the ordinary held-weapon group; false = the numeric manual
+    /// group stays effective. GSI telemetry and death/spectator guarding stay on.
+    pub gsi_auto_group: bool,
 }
 
 impl Default for Config {
@@ -42,6 +46,7 @@ impl Default for Config {
             hotkey_toggle: DEFAULT_TOGGLE_VK,
             notifications: true,
             language: Lang::En,
+            gsi_auto_group: true,
         }
     }
 }
@@ -296,7 +301,7 @@ impl Config {
         s.push_str(&format!("enabled = {}\r\n", self.enabled));
         bi!("; Timing is always calculated automatically. Fixed duration / turning automatic calculation off is not available.", "; 时长始终按估速自动计算，不提供固定时长或关闭自动计算的选项。");
         bi!("; Held-speed group (u/s): choose in the tray the group matching your held weapon/item/scope or charge state; same-speed states share one group.", "; 当前手持速度分组（u/s）：在托盘选择与手中武器/道具/开镜或蓄力状态相同的一组，同速对象共用一组。");
-        bi!("; This value is the saved manual/fallback group. Fresh installs and Reset config use 215 (AK-47 group) with the Balanced preset. GSI auto-group is always on: while fresh alive snapshots arrive, it may temporarily select another group without overwriting this fallback.", "; 此值是保存的手动/回退分组。首次运行和重置配置默认使用 215（AK-47 档）的均衡预设。GSI 自动选组始终开启：收到新鲜的存活快照时可临时切换到其他组，但不会覆盖此回退值。");
+        bi!("; This value is the saved manual/fallback group. Fresh installs and Reset config use 215 (AK-47 group) with the Balanced preset. While Auto detect & switch is on, fresh alive snapshots may temporarily select another runtime group without overwriting this fallback. Choosing a numeric group turns Auto detect & switch off and makes that group effective.", "; 此值是保存的手动/回退分组。首次运行和重置配置默认使用 215（AK-47 档）的均衡预设。“自动检测并切换”开启时，新鲜存活快照可临时切换到其他生效组，但不会覆盖此回退值；点选具体数字分组会关闭自动模式并让该组生效。");
         s.push_str(&format!("active_speed = {}\r\n", self.active_speed));
         bi!("; Per-group full-speed model baselines in ms (10-300). They are changed ONLY by selecting a group's Steady / Balanced / Agile preset; there is no manual tap tuning or hotkey. Actual tap still scales with estimated speed, walking and crouching.", "; 各组独立的满速基准毫秒（10-300）。只能为当前组选择 稳健 / 均衡 / 灵敏 预设；已移除手动调节与调 tap 热键。实际时长仍随估速、静步和下蹲自动缩放。");
         bi!("; Older/custom numeric values are still read for compatibility; Reset config restores every group to its formula-derived Balanced default.", "; 旧版或手改的数值仍为兼容而读取；重置配置会把所有组恢复为公式推导的均衡默认值。");
@@ -320,9 +325,9 @@ impl Config {
         bi!("; true = show tray / system notification balloons; false = silent, while errors are still written to the log.", "; true = 显示托盘/系统通知提示气泡；false = 不弹通知，错误仍写入日志。");
         s.push_str(&format!("notifications = {}\r\n", self.notifications));
         bi!("; Game State Integration (GSI): CS2 POSTs snapshots to http://127.0.0.1:36521/ only after you copy the bundled gamestate_integration_*.cfg into the game cfg folder and restart CS2. Loopback only; the macro never reads game memory or sends game input through GSI.", "; 游戏状态集成（GSI）：只有把随包提供的 gamestate_integration_*.cfg 复制到游戏 cfg 目录并重启 CS2 后，游戏才会向 http://127.0.0.1:36521/ 发送状态快照。仅本机回环；宏不读取游戏内存，也不通过 GSI 注入游戏输入。");
-        bi!("; GSI auto-group and local death/spectator pause are ALWAYS ON. There are no gsi_* switches in this file or in the tray. Older gsi_enabled, gsi_auto_group and gsi_pause_on_death lines are ignored for compatibility.", "; GSI 自动选组与本人死亡/观战暂停始终开启，本文件和托盘都不再提供 gsi_* 开关。旧配置中的 gsi_enabled、gsi_auto_group、gsi_pause_on_death 仅为兼容而忽略。");
-        bi!("; Only explicit playing + health>0 uses the local held weapon's ordinary group. Local death/spectating pauses and releases macro-owned injections; a spectated target's health>0 or weapon is ignored; respawn resumes unless manually paused. Without fresh snapshots the saved active_speed is the fallback. Scoped AWP/G3SG1/SCAR-20/AUG/SG 553 and R8 charge still need a temporary manual override for the current weapon.", "; 只有明确 playing 且 health>0 才按本地手持武器的普通档自动选组。本地死亡/观战会暂停并释放宏注入；观战对象的 health>0 或武器均被忽略；复活后恢复，但不覆盖手动暂停。没有新鲜快照时回退到保存的 active_speed。AWP/G3SG1/SCAR-20/AUG/SG 553 开镜和 R8 蓄力仍需为当前武器临时手动覆盖。");
-        s.push_str("\r\n");
+        bi!("; GSI auto-detect is the single switch inside the tray Held-speed group menu, labelled Auto detect & switch. gsi_auto_group = true follows the local ordinary held weapon while explicitly alive; false keeps the numeric manual group. The GSI receiver and local death/spectator pause are ALWAYS ON; older gsi_enabled and gsi_pause_on_death lines are ignored.", "; 托盘“手持速度分组”内只有一个 GSI 开关，显示为“自动检测并切换”。gsi_auto_group = true 时本人明确存活则按本地手持武器普通档自动选组；false 时使用数字手动分组。GSI 接收与本人死亡/观战暂停始终开启；旧 gsi_enabled、gsi_pause_on_death 键忽略。");
+        bi!("; Only explicit playing + health>0 selects an automatic group. Local death/spectating pauses and releases macro-owned injections; a spectated target's health>0 or weapon is ignored; respawn resumes unless manually paused. Without fresh snapshots the saved active_speed is the fallback. Scoped AWP/G3SG1/SCAR-20/AUG/SG 553 and R8 charge are not reported by GSI: choose their numeric group to switch auto-detection off.", "; 只有明确 playing 且 health>0 才自动选组。本地死亡/观战会暂停并释放宏注入；观战对象的 health>0 或武器均被忽略；复活后恢复，但不覆盖手动暂停。没有新鲜快照时回退到保存的 active_speed。GSI 不报告 AWP/G3SG1/SCAR-20/AUG/SG 553 开镜或 R8 蓄力：请直接选择对应数字分组，此时自动检测关闭。");
+        s.push_str(&format!("gsi_auto_group = {}\r\n\r\n", self.gsi_auto_group));
         bi!("; Interface language: en = English (default), zh = Simplified Chinese. Tray changes apply immediately and rewrite only values; comments stay bilingual.", "; 界面语言：en = English（默认），zh = 简体中文。托盘切换立即生效，重写时仅改设置值；本说明始终保持双语。");
         s.push_str(&format!("language = {}\r\n\r\n", self.language.code()));
         bi!("; Only ONE hotkey remains: enable / pause the macro. PgUp/PgDn and increase/decrease actions were removed.", "; 只保留一个快捷键：启用/暂停宏。PgUp/PgDn 及增减 tap 的动作已移除。");
@@ -426,9 +431,23 @@ impl Config {
                 ),
             }
         }
-        // GSI is always on. v0.6.0 exposed these three keys; discard any value
-        // (including false/junk) without warnings and never write them again.
-        for removed in ["gsi_enabled", "gsi_auto_group", "gsi_pause_on_death"] {
+        // One persisted switch selects automatic weapon detection. The GSI
+        // receiver and death/spectator guard have no switch; ignore legacy keys
+        // for those two silently and never emit them again.
+        if let Some(v) = map.remove("gsi_auto_group") {
+            match parse_bool(&v) {
+                Some(b) => cfg.gsi_auto_group = b,
+                None => bad(
+                    if zh {
+                        format!("gsi_auto_group={v} 无效，使用默认 true")
+                    } else {
+                        format!("gsi_auto_group={v} is invalid; using default true")
+                    },
+                    &mut warnings,
+                ),
+            }
+        }
+        for removed in ["gsi_enabled", "gsi_pause_on_death"] {
             map.remove(removed);
         }
         if let Some(v) = map.remove("language") {
@@ -679,6 +698,7 @@ mod tests {
         assert_eq!(cfg.tap_ms, weapons::DEFAULT_TAPS);
         assert_eq!(cfg.hotkey_toggle, DEFAULT_TOGGLE_VK);
         assert!(cfg.notifications && cfg.language == Lang::En);
+        assert!(cfg.gsi_auto_group);
         let text = cfg.to_ini();
         assert!(
             text.contains("仅本机回环")
@@ -688,14 +708,15 @@ mod tests {
         assert!(
             text.contains("ALWAYS ON")
                 && text.contains("始终开启")
-                && text.contains("no gsi_* switches")
+                && text.contains("Auto detect & switch")
+                && text.contains("自动检测并切换")
         );
-        for removed in [
-            "\ngsi_enabled =",
-            "\ngsi_auto_group =",
-            "\ngsi_pause_on_death =",
-        ] {
-            assert!(!text.contains(removed), "GSI switch emitted: {removed}");
+        assert!(text.contains("\ngsi_auto_group = true"));
+        for removed in ["\ngsi_enabled =", "\ngsi_pause_on_death ="] {
+            assert!(
+                !text.contains(removed),
+                "permanent GSI key emitted: {removed}"
+            );
         }
         assert!(text.contains("active_speed = 215"));
         assert!(text.contains("tap_215 = 123"));
@@ -729,6 +750,7 @@ mod tests {
         let zh = Config {
             language: Lang::Zh,
             notifications: false,
+            gsi_auto_group: false,
             ..Config::default()
         };
         let en_text = Config::default().to_ini();
@@ -762,33 +784,45 @@ mod tests {
         assert_eq!(back, zh);
         assert!(!zh_text.contains("\ngsi_enabled ="));
         assert!(!en_text.contains("\ngsi_enabled ="));
+        assert!(
+            en_text.contains("gsi_auto_group = true") && zh_text.contains("gsi_auto_group = false")
+        );
     }
 
     #[test]
-    fn legacy_gsi_switches_are_silently_ignored_and_never_emitted() {
-        // v0.6.0 config could try to disable any GSI feature. GSI is now always on;
-        // old true/false/junk values must neither change behavior nor warn or persist.
+    fn gsi_auto_switch_roundtrips_while_permanent_guard_keys_are_ignored() {
+        // v0.6.0 also exposed master/death switches. Only auto-detect is a real
+        // switch now; receiver and death guard are always on and never emitted.
         let legacy = "enabled = true\nactive_speed = 200\ntap_200 = 122\nfire_only = true\nlanguage = en\ngsi_enabled = 0\ngsi_auto_group = off\ngsi_pause_on_death = no\n";
         let (back, w) = Config::parse(legacy);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(back.active_speed, 200);
         assert!(back.fire_only && back.enabled);
+        assert!(
+            !back.gsi_auto_group,
+            "old auto-group false is the persisted manual mode"
+        );
         let canonical = back.to_ini();
-        for key in ["gsi_enabled", "gsi_auto_group", "gsi_pause_on_death"] {
+        for key in ["gsi_enabled", "gsi_pause_on_death"] {
             assert!(
                 !canonical.contains(&format!("\n{key} =")),
-                "{key} must not be emitted"
+                "permanent GSI guard must not gain a switch: {key}"
             );
         }
+        assert!(canonical.contains("\ngsi_auto_group = false"));
         assert!(canonical.contains("ALWAYS ON") && canonical.contains("始终开启"));
+        let (again, w) = Config::parse_auto(&canonical);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(again, back);
         let (again, w) = Config::parse_auto(
             "language = en\ngsi_enabled = maybe\ngsi_auto_group = \ngsi_pause_on_death = 2\n",
         );
+        assert_eq!(w.len(), 1, "only invalid auto switch warns: {w:?}");
         assert!(
-            w.is_empty(),
-            "legacy junk switches must be ignored silently: {w:?}"
+            again.gsi_auto_group,
+            "invalid auto-detect value defaults true"
         );
-        assert_eq!(again, Config::default());
+        assert!(w[0].contains("using default true"));
     }
 
     #[test]

@@ -50,6 +50,7 @@ const CMD_NOTIFICATIONS: u32 = 1010;
 const CMD_LANG_EN: u32 = 1011;
 const CMD_LANG_ZH: u32 = 1012;
 const CMD_RESET_CONFIG: u32 = 1013;
+const CMD_GSI_AUTO_DETECT: u32 = 1014;
 
 static HWND: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static ICON_ON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
@@ -161,6 +162,21 @@ fn base_nid(hwnd: Hwnd) -> NotifyIconDataW {
     nid.u_id = 1;
     nid
 }
+/// The leading speed/mode shown by the tray tooltip. While Auto detect &
+/// switch is ON the numeric u/s must be replaced by the localized word "自动".
+fn speed_mode_label(auto_mode: bool, speed: u16, zh: bool) -> String {
+    if auto_mode {
+        if zh {
+            "自动".to_string()
+        } else {
+            "Auto".to_string()
+        }
+    } else if zh {
+        format!("{speed}u/s")
+    } else {
+        format!("{speed} u/s")
+    }
+}
 
 fn status_text() -> String {
     let enabled = ENABLED.load(Relaxed);
@@ -169,40 +185,34 @@ fn status_text() -> String {
     let tap = super::GROUP_TAP_MS[group].load(Relaxed);
     let any = ANY_FOREGROUND.load(Relaxed);
     let gsi_paused = GSI_PAUSED.load(Relaxed);
-    let auto = GSI_AUTO_ACTIVE.load(Relaxed);
-    if i18n::is_zh() {
-        let mode = if auto {
-            format!("GSI自动 {speed}u/s")
-        } else {
-            format!("{speed}u/s")
-        };
+    // Show the mode selected by the switch, not a transient numeric group:
+    // automatic mode replaces the leading "215 u/s" with "自动" / "Auto".
+    let auto_mode = super::GSI_AUTO_DETECT.load(Relaxed);
+    let zh = i18n::is_zh();
+    let mode = speed_mode_label(auto_mode, speed, zh);
+    if zh {
         if !enabled {
             format!("CS2急停宏 · 已暂停（右击托盘启用）｜{mode} · {tap}ms")
         } else if gsi_paused {
             format!("CS2急停宏 · GSI死亡/观战暂停，待复活｜{mode} · {tap}ms")
         } else if any {
             format!("CS2急停宏 · 测试模式运行中｜{mode} · {tap}ms")
-        } else if auto {
-            format!("CS2急停宏 · GSI自动选组运行中｜{mode} · {tap}ms")
+        } else if auto_mode {
+            format!("CS2急停宏 · 自动检测并切换已开启｜{mode} · {tap}ms")
         } else if CS2_PID.load(Relaxed) != 0 {
             format!("CS2急停宏 · 已启用，已检测到 cs2.exe｜{mode} · {tap}ms")
         } else {
             format!("CS2急停宏 · 已启用，等待 cs2.exe｜{mode} · {tap}ms")
         }
     } else {
-        let mode = if auto {
-            format!("GSI auto {speed} u/s")
-        } else {
-            format!("{speed} u/s")
-        };
         if !enabled {
             format!("CS2 Strafe · Paused (right-click tray to enable) | {mode} · {tap} ms")
         } else if gsi_paused {
             format!("CS2 Strafe · GSI death/spectator pause, awaiting respawn | {mode} · {tap} ms")
         } else if any {
             format!("CS2 Strafe · Test mode | {mode} · {tap} ms")
-        } else if auto {
-            format!("CS2 Strafe · GSI auto-group active | {mode} · {tap} ms")
+        } else if auto_mode {
+            format!("CS2 Strafe · Auto detect & switch ON | {mode} · {tap} ms")
         } else if CS2_PID.load(Relaxed) != 0 {
             format!("CS2 Strafe · Enabled, cs2.exe detected | {mode} · {tap} ms")
         } else {
@@ -381,7 +391,8 @@ fn show_menu(hwnd: Hwnd) {
             tr("System notification hints", "系统通知提示"),
         );
 
-        // GSI stays permanently on but is intentionally hidden from the tray menu.
+        // GSI telemetry/death guard stay permanently on. The one GSI switch is
+        // inside Held-speed group below, labelled Auto detect & switch.
         let langs = CreatePopupMenu();
         if !langs.is_null() {
             append(langs, checked(!zh), CMD_LANG_EN as usize, "English");
@@ -402,12 +413,29 @@ fn show_menu(hwnd: Hwnd) {
         }
         append(menu, MF_SEPARATOR, 0, "");
 
-        // 手持速度分组：同速的武器/道具/开镜或蓄力状态归为一个菜单项，单选当前状态。
+        // 手持速度分组：顶部是唯一的 GSI 开关“自动检测并切换”，下面是数字手动组。
+        // 自动开启时勾选自动项，不再同时勾选运行时临时命中的数字组；关闭时只勾选手动回退组。
         let active = super::active_group_index();
+        let auto_mode = super::GSI_AUTO_DETECT.load(Relaxed);
         let groups = CreatePopupMenu();
         if !groups.is_null() {
+            append(
+                groups,
+                MF_STRING | if auto_mode { MF_CHECKED } else { 0 },
+                CMD_GSI_AUTO_DETECT as usize,
+                tr("Auto detect & switch", "自动检测并切换"),
+            );
+            append(groups, MF_SEPARATOR, 0, "");
+            let manual = super::MANUAL_GROUP
+                .load(Relaxed)
+                .min(super::weapons::SPEED_GROUP_COUNT - 1);
             for (idx, g) in super::weapons::SPEED_GROUPS.iter().enumerate() {
-                let flags = MF_STRING | if idx == active { MF_CHECKED } else { 0 };
+                let flags = MF_STRING
+                    | if !auto_mode && idx == manual {
+                        MF_CHECKED
+                    } else {
+                        0
+                    };
                 append(
                     groups,
                     flags,
@@ -421,21 +449,19 @@ fn show_menu(hwnd: Hwnd) {
                 MF_STRING | MF_GRAYED,
                 0,
                 tr(
-                    "Same speed shares one baseline; pick the group matching your held weapon/item/state",
-                    "同速共用一项力度；请选与当前手持武器/道具/状态一致的一组",
+                    "Auto detect & switch follows the alive local held weapon; choosing a numeric group turns it off. Death/spectator pause stays always on.",
+                    "“自动检测并切换”按本人存活时的手持武器选普通档；选择数字分组会关闭自动并固定使用该组。死亡/观战暂停始终开启。",
                 ),
             );
             let speed = super::weapons::SPEED_GROUPS[active].speed;
-            append(
-                menu,
-                MF_POPUP,
-                groups as usize,
-                &if zh {
-                    format!("当前手持速度分组（{speed} u/s）")
-                } else {
-                    format!("Held-speed group ({speed} u/s)")
-                },
-            );
+            let title = if auto_mode {
+                tr("Held-speed group (Auto)", "当前手持速度分组（自动）").to_string()
+            } else if zh {
+                format!("当前手持速度分组（{speed} u/s）")
+            } else {
+                format!("Held-speed group ({speed} u/s)")
+            };
+            append(menu, MF_POPUP, groups as usize, &title);
         }
 
         // 力度预设：标题显示当前组基准毫秒；子项只显示毫秒。
@@ -553,6 +579,7 @@ fn handle_command(hwnd: Hwnd, cmd: u32) {
         CMD_TOGGLE => super::toggle_enabled(!ENABLED.load(Relaxed)),
         CMD_FIRE_ONLY => super::set_fire_only(!FIRE_ONLY.load(Relaxed)),
         CMD_NOTIFICATIONS => super::set_notifications(!super::NOTIFICATIONS.load(Relaxed)),
+        CMD_GSI_AUTO_DETECT => super::set_gsi_auto_detect(!super::GSI_AUTO_DETECT.load(Relaxed)),
         CMD_LANG_EN => super::set_language(i18n::Lang::En),
         CMD_LANG_ZH => super::set_language(i18n::Lang::Zh),
         CMD_PRESET_STEADY => super::apply_tap_preset(0),
@@ -577,9 +604,9 @@ fn handle_command(hwnd: Hwnd, cmd: u32) {
 fn confirm_reset(hwnd: Hwnd) {
     let zh = i18n::is_zh();
     let text = if zh {
-        "要把配置文件重置为默认值吗？\n\n• 默认手持档：AK-47 的 215 u/s 组，均衡预设（满速基准 123 ms）\n• 所有其他速度组恢复各自公式推导的均衡预设\n• 界面语言恢复 English，系统通知恢复开启\n• 启用、仅开火、日志、最短按住时长和热键恢复默认\n• GSI 自动选组与本人死亡/观战自动暂停永久开启，没有开关（重置只把手动回退组恢复为 AK-47 215 u/s）\n\n当前各组数值与其他自定义设置会被覆盖。"
+        "要把配置文件重置为默认值吗？\n\n• 默认手持档：AK-47 的 215 u/s 组，均衡预设（满速基准 123 ms）\n• 所有其他速度组恢复各自公式推导的均衡预设\n• 界面语言恢复 English，系统通知恢复开启\n• 启用、仅开火、日志、最短按住时长和热键恢复默认\n• 手持速度分组顶部的“自动检测并切换”恢复开启（默认自动），手动回退组恢复为 AK-47 215 u/s；GSI 接收与本人死亡/观战自动暂停仍永久开启，不受该开关影响\n\n当前各组数值与其他自定义设置会被覆盖。"
     } else {
-        "Reset the configuration to defaults?\n\n• Default held-speed group: AK-47, 215 u/s, Balanced preset (full-speed baseline 123 ms)\n• Every other speed group returns to its formula-derived Balanced preset\n• Interface language returns to English; notifications return to ON\n• Enabled state, fire-only, logging, minimum hold and hotkey return to defaults\n• GSI auto-group and local death/spectator auto-pause are permanently on with no switches (reset only restores the manual fallback to AK-47 215 u/s)\n\nCurrent per-group values and other custom settings will be overwritten."
+        "Reset the configuration to defaults?\n\n• Default held-speed group: AK-47, 215 u/s, Balanced preset (full-speed baseline 123 ms)\n• Every other speed group returns to its formula-derived Balanced preset\n• Interface language returns to English; notifications return to ON\n• Enabled state, fire-only, logging, minimum hold and hotkey return to defaults\n• Auto detect & switch at the top of Held-speed group returns to ON (automatic by default) and the manual fallback returns to AK-47 215 u/s; the GSI receiver and local death/spectator auto-pause stay permanently on regardless of that switch\n\nCurrent per-group values and other custom settings will be overwritten."
     };
     let title = tr("Reset configuration", "重置配置文件");
     let t = wide(text);
@@ -595,12 +622,12 @@ fn show_about(hwnd: Hwnd) {
     let zh = i18n::is_zh();
     let text = if zh {
         format!(
-            "CS2 急停宏 v{}\n\n快捷键：只有 {toggle} 启用/暂停（可在配置的 hotkey_toggle 修改）；双击托盘图标等效。PgUp/PgDn 增减 tap 和手动微调已移除。\n\n时长按估速自动计算：默认 AK-47 的 215 u/s 档、均衡预设。右键“当前手持速度分组”选择与手中武器/道具/开镜或蓄力状态相同的一组，同速共用；每组只能选稳健/均衡/灵敏三档，各组选择独立保存。“急停力度预设”父项显示当前组毫秒基准，子项显示三档毫秒值。\n\n“重置配置文件为默认值…”会恢复 AK-47 215 档均衡、所有组均衡、English、通知开启、GSI 始终开启（无开关）及默认热键/其他选项。\n\nGSI：把发行包 gsi 目录中的 gamestate_integration_cs2_counter_strafe.cfg 复制到 CS2 的 game\\csgo\\cfg 后重启游戏。宏只监听 127.0.0.1:36521 的游戏状态，不读内存、不通过 GSI 输入。本人 playing 且 health>0 才自动选组；本地死亡或 spectating 时自动暂停并释放注入，观战对象 health>0 或其武器不会解除暂停或改变分组。复活后恢复，但不会覆盖用户的手动暂停。GSI 自动选组、本人死亡/观战暂停永久开启，托盘和配置均没有开关。手动点选分组不会关闭自动选组：点击的分组保存为手动回退，并在本人存活时仅对当前手持武器临时手动覆盖；切枪、死亡、菜单/非第一人称、离线或超时后自动恢复。AWP/AUG/G3SG1 等开镜或 R8 蓄力状态不在 GSI 中，可用这个临时覆盖修正。\n\n配置说明始终同时为英文和中文；切换界面语言只改 language 值。\n\n提醒：Valve 官方服务器会检测输入自动化并可能踢出对局；完美世界竞技平台规则将鼠标宏列为作弊。请自行评估账号风险。",
+            "CS2 急停宏 v{}\n\n快捷键：只有 {toggle} 启用/暂停（可在配置的 hotkey_toggle 修改）；双击托盘图标等效。PgUp/PgDn 增减 tap 和手动微调已移除。\n\n时长按估速自动计算：默认 AK-47 的 215 u/s 档、均衡预设。右键“当前手持速度分组”选择与手中武器/道具/开镜或蓄力状态相同的一组，同速共用；每组只能选稳健/均衡/灵敏三档，各组选择独立保存。“急停力度预设”父项显示当前组毫秒基准，子项显示三档毫秒值。\n\n“重置配置文件为默认值…”会恢复 AK-47 215 档均衡、所有组均衡、English、通知开启、“自动检测并切换”恢复开启（默认自动）及默认热键/其他选项；GSI 接收与死亡/观战暂停始终开启。\n\nGSI：把发行包 gsi 目录中的 gamestate_integration_cs2_counter_strafe.cfg 复制到 CS2 的 game\\csgo\\cfg 后重启游戏。宏只监听 127.0.0.1:36521 的游戏状态，不读内存、不通过 GSI 输入。本人 playing 且 health>0 才自动选组；本地死亡或 spectating 时自动暂停并释放注入，观战对象 health>0 或其武器不会解除暂停或改变分组。复活后恢复，但不会覆盖用户的手动暂停。“当前手持速度分组”菜单顶部只有一个 GSI 开关“自动检测并切换”：开启时托盘最上方的 u/s 显示为“自动”，本人明确 playing 且 health>0 时按手持武器普通档自动选组；点选任意数字分组会关闭自动并立即固定使用该组，自动模式下再点一次“自动检测并切换”也会关闭并恢复已保存的手动组。GSI 接收与本人死亡/观战暂停始终开启，不受该开关影响；本地死亡/观战释放宏注入并暂停，观战对象 health>0 或武器不解除暂停、不改变分组；复活后恢复，但不覆盖用户手动暂停。AWP/AUG/G3SG1 等开镜或 R8 蓄力不在 GSI 中：请直接选择对应数字分组，此时自动检测关闭。\n\n配置说明始终同时为英文和中文；切换界面语言只改 language 值。\n\n提醒：Valve 官方服务器会检测输入自动化并可能踢出对局；完美世界竞技平台规则将鼠标宏列为作弊。请自行评估账号风险。",
             env!("CARGO_PKG_VERSION")
         )
     } else {
         format!(
-            "CS2 Strafe v{}\n\nHotkey: only {toggle} enables/pauses (edit hotkey_toggle in the config); double-clicking the tray icon is equivalent. PgUp/PgDn timing shortcuts and manual tap tuning were removed.\n\nTiming is calculated automatically from estimated speed. Fresh defaults: AK-47 215 u/s group, Balanced preset. Right-click > Held-speed group and pick the group matching your held weapon/item/scope or charge state; same-speed states share one group. Each group only offers Steady, Balanced and Agile presets, stored independently. The Force presets parent shows the current millisecond baseline and each child shows its preset in ms.\n\nReset config to defaults restores AK-47 215 Balanced, Balanced for every group, English UI, notifications ON, GSI permanently on (no switches) and default hotkey/options.\n\nGSI: copy gsi\\gamestate_integration_cs2_counter_strafe.cfg from the release package into CS2's game\\csgo\\cfg and restart the game. The macro only receives game snapshots on 127.0.0.1:36521; it does not read memory or inject through GSI. Only explicit playing + health>0 (the local first-person view) drives auto-group. Local death or spectating releases taps and pauses injection even if the spectated target has health>0; that target's health/weapon never resume input or change groups. Respawn restores according to your manual switch, never overriding a manual pause. GSI auto-group and local death/spectator pause are permanently on: there are no switches in the tray or config. Picking a group manually never turns GSI off: the clicked group is saved as the manual fallback and, while the local player is alive, temporarily overrides only the currently held weapon. Changing weapon, death, menu/non-first-person view, going offline or timeout resumes automatic selection. Scoped AWP/AUG/G3SG1 etc. and R8 charge are not reported by GSI; use this temporary override to correct them.\n\nConfig explanations always include both English and Chinese. Switching the interface language only changes the language value.\n\nThe model tracks Left Shift walk and Ctrl crouch and scales the reverse tap with estimated speed. Diagonal-to-straight releases do not trigger; a full counter is injected only when the last movement key is released.\n\nReminder: Valve official servers detect input automation and may kick you; Perfect World Arena rules classify mouse macros as cheating. Assess your account risk yourself.",
+            "CS2 Strafe v{}\n\nHotkey: only {toggle} enables/pauses (edit hotkey_toggle in the config); double-clicking the tray icon is equivalent. PgUp/PgDn timing shortcuts and manual tap tuning were removed.\n\nTiming is calculated automatically from estimated speed. Fresh defaults: AK-47 215 u/s group, Balanced preset. Right-click > Held-speed group and pick the group matching your held weapon/item/scope or charge state; same-speed states share one group. Each group only offers Steady, Balanced and Agile presets, stored independently. The Force presets parent shows the current millisecond baseline and each child shows its preset in ms.\n\nReset config to defaults restores AK-47 215 Balanced, Balanced for every group, English UI, notifications ON, Auto detect & switch ON (default) and default hotkey/options; the GSI receiver and death/spectator pause stay permanently on.\n\nGSI: copy gsi\\gamestate_integration_cs2_counter_strafe.cfg from the release package into CS2's game\\csgo\\cfg and restart the game. The macro only receives game snapshots on 127.0.0.1:36521; it does not read memory or inject through GSI. Only explicit playing + health>0 (the local first-person view) drives auto-group. Local death or spectating releases taps and pauses injection even if the spectated target has health>0; that target's health/weapon never resume input or change groups. Respawn restores according to your manual switch, never overriding a manual pause. The only GSI switch is Auto detect & switch at the top of the Held-speed group menu: when ON, the leading speed in the tray tooltip reads Auto and the alive local player's ordinary held weapon selects the group automatically. Choosing any numeric group turns auto off and applies that manual group immediately; clicking Auto detect & switch again while it is ON also turns auto off and restores the saved manual group. The GSI receiver and local death/spectator pause stay permanently ON regardless of this switch. Local death/spectating releases macro injections and pauses; the spectated target's health>0 or weapon cannot resume input or change groups; respawn resumes unless you manually paused. Scoped AWP/AUG/G3SG1 etc. and R8 charge are not reported by GSI: choose their numeric group, which turns auto off.\n\nConfig explanations always include both English and Chinese. Switching the interface language only changes the language value.\n\nThe model tracks Left Shift walk and Ctrl crouch and scales the reverse tap with estimated speed. Diagonal-to-straight releases do not trigger; a full counter is injected only when the last movement key is released.\n\nReminder: Valve official servers detect input automation and may kick you; Perfect World Arena rules classify mouse macros as cheating. Assess your account risk yourself.",
             env!("CARGO_PKG_VERSION")
         )
     };
@@ -648,3 +675,23 @@ extern "system" {
 const _: () = {
     assert!(std::mem::size_of::<NotifyIconDataW>() == 976);
 };
+
+#[cfg(test)]
+mod tests {
+    use super::speed_mode_label;
+
+    #[test]
+    fn auto_mode_replaces_numeric_speed_with_localized_auto_label() {
+        // The mode switch, not a transient detected group, controls the tooltip.
+        assert_eq!(speed_mode_label(true, 215, true), "自动");
+        assert_eq!(speed_mode_label(true, 200, true), "自动");
+        assert_eq!(speed_mode_label(true, 215, false), "Auto");
+        assert_eq!(speed_mode_label(true, 200, false), "Auto");
+    }
+
+    #[test]
+    fn manual_mode_keeps_the_numeric_speed_label() {
+        assert_eq!(speed_mode_label(false, 235, true), "235u/s");
+        assert_eq!(speed_mode_label(false, 235, false), "235 u/s");
+    }
+}
