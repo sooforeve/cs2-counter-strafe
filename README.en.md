@@ -116,4 +116,6 @@ cargo build --release
 
 Windows desktop sessions only. No 32-bit, Linux, macOS, mobile, or console support. Run at normal privilege; if CS2 runs as administrator, this tool needs the same elevation.
 
+Performance and memory: [v0.5.1 memory benchmark](docs/benchmarks/v0.5.1/report.md) (report in Chinese).
+
 MIT licensed, see [LICENSE](LICENSE). Not affiliated with Valve, Counter-Strike, or Perfect World.

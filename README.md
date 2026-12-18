@@ -116,4 +116,6 @@ cargo build --release
 
 仅支持 Windows 桌面会话，不支持 32 位、Linux、macOS、手机或主机；普通权限运行，如果 CS2 以管理员启动则本程序也需同权限。
 
+性能与内存：[v0.5.1 内存基准测试](docs/benchmarks/v0.5.1/report.md)。
+
 MIT 许可，见 [LICENSE](LICENSE)。与 Valve、Counter-Strike、完美世界均无关联。
