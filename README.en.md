@@ -2,52 +2,92 @@
 
 English · [简体中文](README.md)
 
-Let go of the last movement key. This little tool handles the rest.
-
-A native Windows counter-strafe sidekick for CS2, built with Rust + Win32: no third-party crates, static CRT, and only user-mode keyboard simulation. It does not read game memory or inject DLLs.
+CS2 Counter-Strafe is a counter-strafe utility for CS2 on Windows 10/11 x64, implemented natively in Rust and Win32. When the last physical movement key is released, it simulates a short reverse input based on the movement direction, the active held-speed group and estimated velocity. It does not read game memory or inject DLLs.
 
 > [!WARNING]
-> This is input automation, not a Valve-approved way to play. Official servers may detect it and kick you; third-party competitive platforms may treat it as cheating. Try it offline or in a workshop map first, and use it at your own risk. Its only network activity is the local GSI listener on `127.0.0.1:36521`.
+> This is input automation. Valve's official servers may detect it and kick you from a match, and third-party competitive platforms may treat it as cheating. Assess the risk yourself and test offline first. The program only listens on the loopback GSI address `127.0.0.1:36521` and makes no external connections.
 
-## What it does
+## Quick Start
 
-- **Release a key, get the opposite input:** let go of the last held W/A/S/D and it presses the full opposite set for a moment, so `W+D` becomes `S+A`. Letting go of just one key while still turning (`W+D → W`) does not fire it.
-- **15 held-speed groups, three presets each:** weapons, items, scoped and charged states with the same speed share a group. Pick Steady, Balanced, or Agile. No millisecond math and no PgUp/PgDn fiddling.
-- **GSI picks the group for you:** with the bundled cfg installed, it follows your ordinary held weapon and switches groups automatically. Scoped/charged states that GSI cannot see are yours to pick by hand.
-- **It knows when to stop:** local death or spectating pauses counter-strafing and releases macro-injected keys. Respawn resumes, but never cancels a manual pause set with RShift.
+1. Download and extract the latest package from [GitHub Releases](https://github.com/sooforeve/cs2-counter-strafe/releases) or [Gitee Releases](https://gitee.com/soforeve/cs2-counter-strafe/releases). If an older version is running, exit it from the tray first.
+2. Start `cs2-counter-strafe.exe`, then start CS2. The program acts only while `cs2.exe` is in the foreground. Press `RShift` or double-click the tray icon to pause or resume injection.
+3. For automatic group selection, copy the bundled `gsi\gamestate_integration_cs2_counter_strafe.cfg` into CS2's `game\csgo\cfg\` and restart the game. Manual groups remain available without this step.
 
-Fresh configs start on the AK-47 group (215 u/s) with the Balanced preset, a 123 ms full-speed baseline. Actual hold time also scales with estimated speed, so it is not one fixed number for every situation.
+## Held-Speed Groups
 
-## Quick start
+Weapons, items and movement states have different ground speeds. The program divides them into **15 held-speed groups**, ordered from highest to lowest full speed. Objects with the same speed share one group and one set of timing presets. States that change movement speed, such as scoping or charging the R8, are separate groups.
 
-1. Grab the latest zip from [GitHub Releases](https://github.com/sooforeve/cs2-counter-strafe/releases) or [Gitee Releases](https://gitee.com/soforeve/cs2-counter-strafe/releases) and extract it. If an older copy is running, exit it from its tray icon first.
-2. Start `cs2-counter-strafe.exe`, then start CS2. It only acts while `cs2.exe` is in the foreground. Press `RShift` (or double-click the tray icon) to pause or resume.
-3. Want automatic group selection? Copy `gsi\gamestate_integration_cs2_counter_strafe.cfg` into CS2's `game\csgo\cfg\` and restart the game. It only listens for game state there; the game does not press keys for it.
-4. Right-click the tray → **Held-speed group**. **Auto detect & switch** at the top is on by default. In automatic mode the tray tooltip simply reads **Auto** where it used to show a speed (Chinese UI: **自动**).
-5. Prefer one fixed speed? Click any numeric group. Auto detect turns off and that group takes over immediately; weapon switches and respawns will not take it back. Click **Auto detect & switch** again to resume: it switches right away if it already knows your alive held weapon, otherwise it waits for the next game snapshot.
-6. Too snappy or too floaty? Open **Force presets** in the tray and pick Steady, Balanced, or Agile for the current group.
+| Held speed (u/s) | Weapons, items or states in the group | Balanced baseline (ms) |
+|---:|---|---:|
+| 250 | All knives / C4 / Healthshot | 125 |
+| 245 | Six grenade types | 125 |
+| 240 | Most pistols / MAC-10 / MP9 / PP-Bizon | 124 |
+| 235 | MP5-SD | 124 |
+| 230 | Desert Eagle / P90 / UMP-45 / SSG 08 / Zeus x27 | 124 |
+| 225 | M4A4 / M4A1-S / MAG-7 | 124 |
+| 220 | AUG / FAMAS / MP7 / Nova / R8 normal | 123 |
+| 215 | AK-47 / Galil AR / XM1014 / G3SG1, SCAR-20 unscoped | 123 |
+| 210 | SG 553 unscoped / Sawed-Off | 123 |
+| 200 | AWP unscoped | 122 |
+| 195 | M249 | 122 |
+| 180 | R8 charge (hold primary attack) | 120 |
+| 150 | Negev / AUG, SG 553 scoped | 117 |
+| 120 | G3SG1, SCAR-20 scoped | 111 |
+| 100 | AWP scoped | 105 |
 
-The GSI receiver and death/spectator pause are always on; there is no separate GSI switch. Without the cfg, after a snapshot timeout, or for an unknown weapon, it quietly uses your saved manual group. While automatic mode is still on, the tray still says **Auto**.
+Fresh and reset configurations select the **215 u/s group (AK-47) with the Balanced preset and a 123 ms baseline**. Per-weapon data and sources are in [weapon_speeds.csv](docs/weapon_speeds.csv) and the [speed research notes](docs/movement-speed-research.md).
 
-Common speeds: AK-47/Galil/XM1014 types are **215**, M4A4/M4A1-S are **225**, AWP is **200** unscoped and **100** scoped, knife/C4/Healthshot are **250**. Full list: [weapon_speeds.csv](docs/weapon_speeds.csv).
+In the tray, right-click → **Held-speed group** and select any numeric group to save it and use it immediately. **Switching weapons, respawning or going offline does not change a manual selection.** Choosing any numeric group also turns GSI Auto detect off.
 
-## Config, if you are curious
+## How Tap Duration Is Calculated
 
-The config sits next to the exe as `cs2-counter-strafe.ini`; if that folder is read-only it falls back to `%APPDATA%\cs2-counter-strafe\config.ini`. See [config.example.ini](config.example.ini) for every knob. Comments are always bilingual, and changing the UI language does not remove either one.
+**1. Estimate velocity.** A classic ground acceleration/friction model integrates from rest in 1/128-second steps, using physical key timings, the active held-speed group and any reverse injection still being held. For a group with full speed `V`, the effective speed cap is `V` standing, `0.52V` while walking with Left Shift, `0.34V` while crouching with Ctrl, and `0.34V` when crouch and walk are combined.
 
-The two you will actually touch: `gsi_auto_group` is the Auto detect switch (default `true`), and `active_speed` is your manually chosen group. Temporarily auto-selected groups are not written to the file. Old `gsi_enabled` and `gsi_pause_on_death` keys have retired and are ignored if left in an old config.
+**2. Derive each group's full-speed baseline.** At standing full speed `V` in u/s, using acceleration 5.5, friction 5.2 and stop speed 80 u/s, the continuous-time model for braking from `V` to rest under reverse acceleration is:
 
-The tray also handles fire-only triggering, notification hints, English / 中文, config reload, and logs. **Reset config to defaults** brings back AK-47 Balanced, English, notifications on, and Auto detect on.
+```text
+k = 5.5 × V / 5.2
+T(V) = ln((V + k) / (80 + k)) / 5.2 + 80 / (416 + 5.5 × V)
+```
 
-## How it works, minus the math
+Each preset adds a calibration margin to `T(V)` and rounds to milliseconds:
 
-- **It just watches physical key-ups.** The low-level keyboard hook never blocks your original key; it also ignores the tool's own injected input, so there is no feedback loop. When the last direction key goes up, it briefly presses the opposite direction.
-- **Estimate first, then choose the hold time.** A classic ground acceleration/friction model accounts for standing, walking, crouching, and any opposite input still held. The three presets are full-speed starting points for each group; real hold time scales with current estimated speed so it does not shove you backward at low speed.
-- **GSI is read-only.** It only receives the public state CS2 voluntarily POSTs to loopback. The model is a theoretical starting point, not Valve's server source or per-weapon live tuning.
+```text
+Steady   = round(1000 × T(V) + 23)
+Balanced = round(1000 × T(V) + 3)
+Agile    = round(1000 × T(V) − 17)
+```
 
-## Build it yourself
+For example, the 215 group gives **143 / 123 / 103 ms**. The table above lists the Balanced baseline. A preset stores a baseline for that group at **standing full speed**; it is not a fixed hold duration for every trigger.
 
-Windows 10/11 x64 and the Rust MSVC toolchain are all you need. Normal privileges work; if CS2 runs as administrator, run this at the same level.
+**3. Scale by estimated velocity at runtime.** The same discrete movement model simulates reverse braking: `B(v, cap)` is the time needed to bring velocity `v` close to zero under reverse input with the current stance cap. The actual hold duration is:
+
+```text
+actual tap = selected group baseline × B(estimated velocity, current stance cap) ÷ B(group full speed V, V)
+```
+
+The result is clamped to `[10 ms, 1.5 × baseline]`. At a fixed stance, lower estimated speed usually means less time to stop, so the reverse tap becomes shorter and is less likely to push the player backward. Walking or crouching also weakens reverse acceleration, so shorter is not guaranteed; the discrete simulation decides.
+
+This is a theoretical starting point, not Valve's server source, and the presets have not been tuned against every group in live play.
+
+## GSI Auto Selection and Pause
+
+With the bundled cfg installed, the program receives game state that CS2 sends voluntarily to the local loopback address. It does not read memory or inject through GSI. **Auto detect & switch** (`gsi_auto_group`, enabled by default) at the top of the tray's **Held-speed group** menu is the only GSI switch:
+
+- Only when a snapshot explicitly reports the local player as `playing` with `health > 0` does automatic mode map the currently held weapon to its **ordinary** group. On local death, spectating, or a non-first-person state such as a menu, automatic selection stops and the saved manual fallback is restored.
+- While automatic mode is on, the tray tooltip shows **Auto** (Chinese UI: **自动**) in the u/s position instead of the automatically detected numeric speed. The mode label remains even when paused or offline.
+- In manual mode GSI still tracks the real local held weapon but does not change the active group. Turning Auto back on selects a group immediately if an alive local weapon is already known; otherwise it waits for the next alive snapshot. Runtime groups chosen automatically are not saved to the INI; `active_speed` always stores the manual fallback.
+- GSI reports weapon names, not scope state or whether the R8 is charging. Automatic mapping therefore uses only ordinary groups: AWP 200, G3SG1/SCAR-20 215, AUG 220, SG 553 210 and R8 220. For scoped groups or an R8 charge, choose the matching numeric group manually. SSG 08 is 230 both scoped and unscoped and needs no distinction.
+
+The GSI receiver and local death/spectator pause protection are always enabled, independently of the Auto switch. Death or spectating immediately closes the input gate, releases macro-owned injected keys not physically held by the user, and clears estimated velocity and partial release history. A manual pause takes precedence: respawn clears only the GSI pause layer and never changes the main enable switch or saved config. Going more than 3500 ms without a valid snapshot is treated as offline. Without the cfg, after a timeout, with no current weapon or with an unknown weapon, the manual fallback applies. A direction key held physically throughout death must be pressed again after respawn; pre-death momentum is not inherited.
+
+Legacy `gsi_enabled` and `gsi_pause_on_death` keys are ignored and no longer written; `gsi_auto_group = false` is a valid manual mode. See [CHANGELOG.md](CHANGELOG.md) for detailed behavior and validation limits (Chinese).
+
+## Configuration and Build
+
+The config lives next to the executable as `cs2-counter-strafe.ini`; if that directory is read-only it falls back to `%APPDATA%\cs2-counter-strafe\config.ini`. All options with bilingual comments are shown in [config.example.ini](config.example.ini). The tray also provides fire-only triggering, notification hints, interface language, config reload, logs, About and reset. Reset restores AK-47 Balanced, English, notifications on and Auto detect on.
+
+Windows 10/11 x64 and the Rust MSVC toolchain are required. Normal privileges are sufficient; if CS2 runs as administrator, run this program at the same level. CLI: `cs2-counter-strafe.exe [any] [console] [--no-tray]`.
 
 ```powershell
 cargo fmt --all -- --check
@@ -56,8 +96,6 @@ cargo test --release
 cargo build --release
 ```
 
-CLI: `cs2-counter-strafe.exe [any] [console] [--no-tray]`. `any` drops the foreground-process restriction, which is handy for testing in Notepad.
-
-More reading: [changelog](CHANGELOG.md) · [speed groups and research notes](docs/movement-speed-research.md) · [performance logs](docs/benchmarks/v0.6.1/report.md).
+Further reading: [changelog](CHANGELOG.md) · [speed research notes](docs/movement-speed-research.md) · [performance records](docs/benchmarks/v0.6.1/report.md).
 
 MIT licensed, see [LICENSE](LICENSE). Not affiliated with Valve, Counter-Strike, or Perfect World.
