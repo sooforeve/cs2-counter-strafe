@@ -1,6 +1,8 @@
 # CS2 Counter-Strafe v0.6.0 运行时空闲与 GSI 状态采样
 
-测量对象：最终 release 构建 `target/release/cs2-counter-strafe.exe`，文件版本 `0.6.0.0`，大小 **614,912 字节**（600.5 KiB），SHA-256 `da2cd1779ba5d6b9faefed646a41044a711593e952d53b4fae2d196875455827`。相对 v0.5.1 的 553,984 字节，静态 exe 增加 60,928 字节（约 10.9%）；新增 `src/gsi.rs`、手写 JSON 读取、回环 HTTP 接收器及状态机，不引入第三方 crate。GSI 游戏端 cfg 另以文本随 zip 发布，不计入 exe。
+测量对象：与本机 v0.6.0 发布提交 `22f7261` 同源的最终 release 构建 `target/release/cs2-counter-strafe.exe`，文件版本 `0.6.0.0`，大小 **614,912 字节**（600.5 KiB），SHA-256 `da2cd1779ba5d6b9faefed646a41044a711593e952d53b4fae2d196875455827`。相对 v0.5.1 本机二进制的 553,984 字节，静态 exe 增加 60,928 字节（约 10.9%）；新增 `src/gsi.rs`、手写 JSON 读取、回环 HTTP 接收器及状态机，不引入第三方 crate。GSI 游戏端 cfg 另以文本随 zip 发布，不计入 exe。
+
+> 发布说明：GitHub Actions 的 `windows-latest` 工具链另构建了实际分发 exe。下载两边的 v0.6.0 zip 后核对：包内 exe 为 **768,512 字节**、文件版本 `0.6.0.0`、SHA-256 `ac8879fc5b2ceb446c370f1c3c493fee267fbf84679d38161f587fbf3635b1d5`；该 CI 产物与本机编译产物不逐字节相同，大小也不同（不同构建工具链所致），源码与版本资源相同。下表是本机二进制实测，不外推到 CI 产物；分发 zip 的 SHA-256 已实测为 `f50d058dc67f8e1caa15823a109ad8e06434b22f3fb998c9bb55d546895e6bfe`（两托管一致）。
 
 ## 结论
 

@@ -14,7 +14,8 @@
 
 ### 性能评估：Raw Input 未并入
 - 现有 `WH_KEYBOARD_LL` 已过滤自身注入并独立维护 `phys_down`/`mods`，Raw Input 与之重复且不提供速度。仓库外原型实测：空闲多一个消息窗口线程后工作集平均增加 **1.689 MiB**（5.440→7.129 MiB），私有提交增加 **0.283 MiB**，多 1 线程、33 句柄。`SendInput` 注入的 400,000 个事件收到 0 个 `WM_INPUT`，无法用其量化每事件 CPU，未编造数字。仅为诊断性重复、收益未证实，故不加常驻第二输入源；详见 [docs/raw-input-evaluation.md](docs/raw-input-evaluation.md)。
-- v0.6.0 最终发布 exe：614,912 字节（较 v0.5.1 +60,928），托盘空闲工作集约 11.25 MiB、私有提交 1.752 MiB、6 线程；5.75 秒 24 次真实本地 GSI 状态请求期间工作集约 11.29 MiB、私有提交约 1.746–1.770 MiB，未见持续增长。CPU 计数在该短样本中低于一个 15.625 ms 刻度，不外推。这是短时单机采样，详见 [v0.6.0 运行时报告](docs/benchmarks/v0.6.0/report.md)。
+- 本机最终验证 exe：614,912 字节（较 v0.5.1 本机 +60,928）；托盘空闲工作集约 11.25 MiB、私有提交 1.752 MiB、6 线程；5.75 秒 24 次真实本地 GSI 状态请求期间工作集约 11.29 MiB、私有提交约 1.746–1.770 MiB，未见持续增长。CPU 计数在该短样本中低于一个 15.625 ms 刻度，不外推。这是短时单机采样，详见 [v0.6.0 运行时报告](docs/benchmarks/v0.6.0/report.md)。
+- GitHub Actions `windows-latest` 实际分发 exe 为 768,512 字节、版本 0.6.0.0、SHA-256 `ac8879fc5b2ceb446c370f1c3c493fee267fbf84679d38161f587fbf3635b1d5`；与本机工具链二进制不逐字节相同，资源报告的内存数据不外推到该产物。GitHub 与 Gitee 的 v0.6.0 zip 均为 461,967 字节、SHA-256 `f50d058dc67f8e1caa15823a109ad8e06434b22f3fb998c9bb55d546895e6bfe`，SHA256SUMS 一致，包内已核对 GSI cfg 与文档。
 
 ### 验证
 - `cargo fmt --all -- --check`、`cargo clippy --all-targets --release -- -D warnings`、`cargo test --release`：**51 项通过**。新增覆盖严格 JSON/转义/畸形/边界、HTTP Content-Length 边界、活跃/装填/收起武器、观战目标正血量仍为本地死亡、死亡/复活/手动暂停分层、自动组不覆盖手动快照、未识别/缺武器回退、完整武器名映射、旧配置兼容与 GSI 非法布尔。
