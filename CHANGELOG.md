@@ -13,6 +13,7 @@ v0.6.1 于 2026-12-18 正式发布。版本资源为 0.6.1.0；已发布的 v0.6
 
 ### 最终构建的本地自动化验证
 - `cargo fmt --all -- --check`、`cargo clippy --all-targets --release -- -D warnings`、`cargo test --release`：**53 项通过**。覆盖默认/往返/旧键忽略与非法值告警、自动/手动运行时切换与持久化、手动数字组不被存活切枪/死亡/复活快照抢走、关闭自动恢复回退组、重新开启按已知存活武器立即选组、手动暂停优先及手动模式下死亡门控仍有效；纯函数测试断言自动模式的提示为“自动”/Auto、手动模式保持数字 u/s。
+- **正式发布产物（2026-12-18）**：标签 [v0.6.1](https://github.com/sooforeve/cs2-counter-strafe/releases/tag/v0.6.1) 与 [Gitee v0.6.1](https://gitee.com/soforeve/cs2-counter-strafe/releases/tag/v0.6.1) 均已发布。GitHub Actions `windows-latest` 从同一标签构建的正式包内 exe 为 **767,488 字节**、文件/产品版本 **0.6.1.0**、SHA-256 `8f653472b69e0afacb71dee9bf1523e2d372183b44498d4e8b3bfb5a25049c6f`。便携包 `cs2-counter-strafe-v0.6.1-win-x64.zip` 为 **475,741 字节**，SHA-256 `6707adbe1c1d7bfa3716c7bca0b2c14a0584fec9feef47d44e5d5312a3081699`；已从 GitHub 与 Gitee 分别下载并核对 ZIP、`SHA256SUMS.txt` 和包内 exe。CI 产物与本机 614,400 字节构建不是同一二进制，本地测量数字不适用于正式分发 exe。
 - 最终单开关源码的本地构建 exe：**614,400 字节**，文件/产品版本 **0.6.1.0**，SHA-256 `956a91838fcf0864badd9966f028e85fe8d4e3cbad07d7020a076339f005fbb4`。在仓库 ignored 的 `target\session\cs2-strafe-config-gen-final` 隔离副本首启生成双语配置样例，**7,752 字节**，仅有 `gsi_auto_group = true` 一行 GSI 键，无旧两键；已同步到仓库 [config.example.ini](config.example.ini)。
 - 最终构建部署到 `target\session\cs2-strafe-live-v061\cs2-counter-strafe.exe` 并以 `--console` 启动，确认进程路径与 hash、0.6.1.0、回环 `127.0.0.1:36521` 仅由该进程监听，新日志确认托盘图标创建和 GSI 接收器就绪。启动时未检测到 `cs2.exe`，因此本次最终版启动没有新的真实游戏快照；未用真实鼠标逐项点击最终托盘菜单或截图比对渲染后的提示。
 

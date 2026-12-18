@@ -48,17 +48,26 @@ jobs:
           fi
           echo "Verified Gitee main at $remote_sha"
           # A main push and its version tag can start two mirror jobs together.
-          # Push tags one by one and treat "already exists with the same tag
-          # object" as success; plain --tags rejects such an idempotent replay.
+          # Push tags one by one and treat an existing tag that peels to the
+          # same commit as success; plain --tags rejects an idempotent replay.
           for tag in $(git tag -l 'v*'); do
-            local_tag=$(git rev-parse "refs/tags/$tag")
-            remote_tag=$(git ls-remote "$remote" "refs/tags/$tag" | cut -f1)
+            # actions/checkout can synthesize a lightweight local tag for the
+            # checked-out annotated tag. Compare the commit each tag peels to,
+            # not the tag-object ID, so the same annotated tag is idempotent.
+            local_tag=$(git rev-parse "refs/tags/$tag^{}")
+            remote_refs=$(git ls-remote "$remote" "refs/tags/$tag" "refs/tags/$tag^{}")
+            remote_tag=$(printf '%s\n' "$remote_refs" | awk -v ref="refs/tags/$tag^{}" '$2 == ref { print $1; exit }')
+            if [ -z "$remote_tag" ]; then
+              remote_tag=$(printf '%s\n' "$remote_refs" | awk -v ref="refs/tags/$tag" '$2 == ref { print $1; exit }')
+            fi
             if [ "$remote_tag" = "$local_tag" ]; then
               echo "Gitee already has $tag at $remote_tag"
               continue
             fi
             if ! git -c http.https://gitee.com/.extraheader="Authorization: Basic $auth" push "$remote" "refs/tags/$tag:refs/tags/$tag"; then
-              remote_tag=$(git ls-remote "$remote" "refs/tags/$tag" | cut -f1)
+              remote_refs=$(git ls-remote "$remote" "refs/tags/$tag" "refs/tags/$tag^{}")
+              remote_tag=$(printf '%s\n' "$remote_refs" | awk -v ref="refs/tags/$tag^{}" '$2 == ref { print $1; exit }')
+              if [ -z "$remote_tag" ]; then remote_tag=$(printf '%s\n' "$remote_refs" | awk -v ref="refs/tags/$tag" '$2 == ref { print $1; exit }'); fi
               if [ "$remote_tag" != "$local_tag" ]; then
                 echo "::error::Gitee $tag is $remote_tag after push; expected $local_tag"
                 exit 1
