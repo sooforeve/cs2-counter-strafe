@@ -17,7 +17,7 @@ Windows 10/11 x64 的 CS2 急停工具。Rust + Win32，零第三方 crate，静
 
 ## 快速使用
 
-1. 从 [Releases](https://github.com/sofreVe/cs2-counter-strafe/releases) 下载解压；旧版正在运行时先从旧托盘退出。
+1. 从 [Releases](https://github.com/sooforeve/cs2-counter-strafe/releases) 下载解压；旧版正在运行时先从旧托盘退出。
 2. 启动程序，再启动 CS2。只有 `cs2.exe` 在前台时才会注入。
 3. 右击托盘 → **Held-speed group / 手持速度分组**，选择与手中状态一致的一组。程序不读游戏状态，**分组需手动选择**。
 4. 需要调整手感时，只在 **Force presets / 急停力度预设** 中为当前组选择稳健、均衡或灵敏。
