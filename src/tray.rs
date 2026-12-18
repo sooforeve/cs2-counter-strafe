@@ -50,9 +50,6 @@ const CMD_NOTIFICATIONS: u32 = 1010;
 const CMD_LANG_EN: u32 = 1011;
 const CMD_LANG_ZH: u32 = 1012;
 const CMD_RESET_CONFIG: u32 = 1013;
-const CMD_GSI_ENABLED: u32 = 1014;
-const CMD_GSI_AUTO_GROUP: u32 = 1015;
-const CMD_GSI_PAUSE_ON_DEATH: u32 = 1016;
 
 static HWND: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static ICON_ON: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
@@ -384,63 +381,72 @@ fn show_menu(hwnd: Hwnd) {
             tr("System notification hints", "系统通知提示"),
         );
 
-        // GSI controls are nested to keep the context menu compact.
+        // GSI behavior is permanently on. This submenu is read-only status and
+        // help; there are no toggle commands to disable any of the three behaviors.
         let gsi_menu = CreatePopupMenu();
         if !gsi_menu.is_null() {
-            let feature = GSI_FEATURE_ENABLED.load(Relaxed);
-            let state = if !feature {
-                tr("OFF", "已关闭")
-            } else if GSI_PAUSED.load(Relaxed) {
+            let state = if GSI_PAUSED.load(Relaxed) {
                 tr("death/spectator hold", "死亡/观战暂停中")
+            } else if GSI_ONLINE.load(Relaxed)
+                && GSI_OVERRIDE_WEAPON
+                    .lock()
+                    .map(|g| g.is_some())
+                    .unwrap_or(false)
+            {
+                tr(
+                    "online · temporary manual override",
+                    "在线 · 当前武器临时手动覆盖",
+                )
             } else if GSI_ONLINE.load(Relaxed) {
                 tr("online", "在线")
             } else {
                 tr("listening", "等待游戏报文")
             };
+            let readonly = MF_STRING | MF_GRAYED;
             append(
                 gsi_menu,
-                MF_STRING | MF_GRAYED,
+                readonly,
                 0,
                 &format!("http://127.0.0.1:{} · {state}", super::gsi::PORT),
             );
             append(
                 gsi_menu,
-                checked(feature),
-                CMD_GSI_ENABLED as usize,
-                tr("Use local GSI snapshots", "启用 GSI 自动选组与死亡门控"),
-            );
-            append(
-                gsi_menu,
-                checked(GSI_AUTO_GROUP.load(Relaxed)),
-                CMD_GSI_AUTO_GROUP as usize,
+                readonly,
+                0,
                 tr(
-                    "Auto-select held-speed group by weapon",
-                    "按手持武器自动选组（关闭后用手动组）",
+                    "✓ Always on: auto-select held-speed group by weapon",
+                    "✓ 始终开启：按手持武器自动选组",
                 ),
             );
             append(
                 gsi_menu,
-                checked(GSI_PAUSE_ON_DEATH.load(Relaxed)),
-                CMD_GSI_PAUSE_ON_DEATH as usize,
+                readonly,
+                0,
                 tr(
-                    "Pause injection on local death / spectating",
-                    "本人死亡/观战自动暂停，复活后恢复",
+                    "✓ Always on: pause on local death / spectating, resume on respawn",
+                    "✓ 始终开启：本人死亡/观战暂停，复活后恢复",
                 ),
             );
             append(gsi_menu, MF_SEPARATOR, 0, "");
-            append(gsi_menu, MF_STRING | MF_GRAYED, 0, tr("Releases held taps on death; ignores spectated health/weapon. Scope/charge states still need manual selection; picking a manual group turns auto-group off.", "死亡时释放已注入按键，不采信观战对象血量/武器。开镜/蓄力仍需手动选组；手动点选分组会关闭自动选组。"));
+            append(
+                gsi_menu,
+                readonly,
+                0,
+                tr(
+                    "No switches: these behaviors cannot be turned off in the tray or config.",
+                    "以上行为永久开启，托盘和配置均无开关。",
+                ),
+            );
+            append(gsi_menu, readonly, 0, tr("Death/spectating releases macro-owned injections; ignores the spectated target's health/weapon. Manual pause still takes precedence.", "死亡/观战时释放宏注入，不采信观战对象的血量/武器；手动暂停仍优先。"));
+            append(gsi_menu, readonly, 0, tr("To correct scope/charge states GSI cannot report, click a held-speed group: it becomes the saved fallback and temporarily overrides only the current local weapon until weapon change, death, menu/inactive view or offline.", "开镜/蓄力等 GSI 无法识别的状态：直接点选手持速度分组，它会保存为回退组，并仅对当前本地武器临时覆盖；切枪、死亡、菜单/非第一人称或离线后恢复自动。"));
             append(
                 menu,
                 MF_POPUP,
                 gsi_menu as usize,
-                tr(
-                    "CS2 GSI auto-group / death pause",
-                    "CS2 GSI 自动选组 / 死亡暂停",
-                ),
+                tr("CS2 GSI · always on (status)", "CS2 GSI · 始终开启（状态）"),
             );
         }
 
-        // Language: English is the default; the radio check shows the live selection.
         let langs = CreatePopupMenu();
         if !langs.is_null() {
             append(langs, checked(!zh), CMD_LANG_EN as usize, "English");
@@ -612,11 +618,6 @@ fn handle_command(hwnd: Hwnd, cmd: u32) {
         CMD_TOGGLE => super::toggle_enabled(!ENABLED.load(Relaxed)),
         CMD_FIRE_ONLY => super::set_fire_only(!FIRE_ONLY.load(Relaxed)),
         CMD_NOTIFICATIONS => super::set_notifications(!super::NOTIFICATIONS.load(Relaxed)),
-        CMD_GSI_ENABLED => super::set_gsi_enabled(!super::GSI_FEATURE_ENABLED.load(Relaxed)),
-        CMD_GSI_AUTO_GROUP => super::set_gsi_auto_group(!super::GSI_AUTO_GROUP.load(Relaxed)),
-        CMD_GSI_PAUSE_ON_DEATH => {
-            super::set_gsi_pause_on_death(!super::GSI_PAUSE_ON_DEATH.load(Relaxed))
-        }
         CMD_LANG_EN => super::set_language(i18n::Lang::En),
         CMD_LANG_ZH => super::set_language(i18n::Lang::Zh),
         CMD_PRESET_STEADY => super::apply_tap_preset(0),
@@ -641,9 +642,9 @@ fn handle_command(hwnd: Hwnd, cmd: u32) {
 fn confirm_reset(hwnd: Hwnd) {
     let zh = i18n::is_zh();
     let text = if zh {
-        "要把配置文件重置为默认值吗？\n\n• 默认手持档：AK-47 的 215 u/s 组，均衡预设（满速基准 123 ms）\n• 所有其他速度组恢复各自公式推导的均衡预设\n• 界面语言恢复 English，系统通知恢复开启\n• 启用、仅开火、日志、最短按住时长和热键恢复默认\n• GSI 集成、自动选组、本人死亡/观战自动暂停均恢复开启（已保存的手动回退组为 AK-47 215 u/s）\n\n当前各组数值与其他自定义设置会被覆盖。"
+        "要把配置文件重置为默认值吗？\n\n• 默认手持档：AK-47 的 215 u/s 组，均衡预设（满速基准 123 ms）\n• 所有其他速度组恢复各自公式推导的均衡预设\n• 界面语言恢复 English，系统通知恢复开启\n• 启用、仅开火、日志、最短按住时长和热键恢复默认\n• GSI 自动选组与本人死亡/观战自动暂停永久开启，没有开关（重置只把手动回退组恢复为 AK-47 215 u/s）\n\n当前各组数值与其他自定义设置会被覆盖。"
     } else {
-        "Reset the configuration to defaults?\n\n• Default held-speed group: AK-47, 215 u/s, Balanced preset (full-speed baseline 123 ms)\n• Every other speed group returns to its formula-derived Balanced preset\n• Interface language returns to English; notifications return to ON\n• Enabled state, fire-only, logging, minimum hold and hotkey return to defaults\n• GSI integration, auto-group and local death/spectator auto-pause return to ON (saved manual fallback: AK-47 215 u/s)\n\nCurrent per-group values and other custom settings will be overwritten."
+        "Reset the configuration to defaults?\n\n• Default held-speed group: AK-47, 215 u/s, Balanced preset (full-speed baseline 123 ms)\n• Every other speed group returns to its formula-derived Balanced preset\n• Interface language returns to English; notifications return to ON\n• Enabled state, fire-only, logging, minimum hold and hotkey return to defaults\n• GSI auto-group and local death/spectator auto-pause are permanently on with no switches (reset only restores the manual fallback to AK-47 215 u/s)\n\nCurrent per-group values and other custom settings will be overwritten."
     };
     let title = tr("Reset configuration", "重置配置文件");
     let t = wide(text);
@@ -659,12 +660,12 @@ fn show_about(hwnd: Hwnd) {
     let zh = i18n::is_zh();
     let text = if zh {
         format!(
-            "CS2 急停宏 v{}\n\n快捷键：只有 {toggle} 启用/暂停（可在配置的 hotkey_toggle 修改）；双击托盘图标等效。PgUp/PgDn 增减 tap 和手动微调已移除。\n\n时长按估速自动计算：默认 AK-47 的 215 u/s 档、均衡预设。右键“当前手持速度分组”选择与手中武器/道具/开镜或蓄力状态相同的一组，同速共用；每组只能选稳健/均衡/灵敏三档，各组选择独立保存。“急停力度预设”父项显示当前组毫秒基准，子项显示三档毫秒值。\n\n“重置配置文件为默认值…”会恢复 AK-47 215 档均衡、所有组均衡、English、通知开启、GSI 功能开启及默认热键/其他选项。\n\nGSI：把发行包 gsi 目录中的 gamestate_integration_cs2_counter_strafe.cfg 复制到 CS2 的 game\\csgo\\cfg 后重启游戏。宏只监听 127.0.0.1:36521 的游戏状态，不读内存、不通过 GSI 输入。本人 playing 且 health>0 才自动选组；本地死亡或 spectating 时自动暂停并释放注入，观战对象 health>0 或其武器不会解除暂停或改变分组。复活后恢复，但不会覆盖用户的手动暂停。手动点选分组会关闭 GSI 自动选组；AWP/AUG/G3SG1 等开镜或 R8 蓄力状态不在 GSI 中，仍需手动选组。\n\n配置说明始终同时为英文和中文；切换界面语言只改 language 值。\n\n提醒：Valve 官方服务器会检测输入自动化并可能踢出对局；完美世界竞技平台规则将鼠标宏列为作弊。请自行评估账号风险。",
+            "CS2 急停宏 v{}\n\n快捷键：只有 {toggle} 启用/暂停（可在配置的 hotkey_toggle 修改）；双击托盘图标等效。PgUp/PgDn 增减 tap 和手动微调已移除。\n\n时长按估速自动计算：默认 AK-47 的 215 u/s 档、均衡预设。右键“当前手持速度分组”选择与手中武器/道具/开镜或蓄力状态相同的一组，同速共用；每组只能选稳健/均衡/灵敏三档，各组选择独立保存。“急停力度预设”父项显示当前组毫秒基准，子项显示三档毫秒值。\n\n“重置配置文件为默认值…”会恢复 AK-47 215 档均衡、所有组均衡、English、通知开启、GSI 始终开启（无开关）及默认热键/其他选项。\n\nGSI：把发行包 gsi 目录中的 gamestate_integration_cs2_counter_strafe.cfg 复制到 CS2 的 game\\csgo\\cfg 后重启游戏。宏只监听 127.0.0.1:36521 的游戏状态，不读内存、不通过 GSI 输入。本人 playing 且 health>0 才自动选组；本地死亡或 spectating 时自动暂停并释放注入，观战对象 health>0 或其武器不会解除暂停或改变分组。复活后恢复，但不会覆盖用户的手动暂停。GSI 自动选组、本人死亡/观战暂停永久开启，托盘和配置均没有开关。手动点选分组不会关闭自动选组：点击的分组保存为手动回退，并在本人存活时仅对当前手持武器临时手动覆盖；切枪、死亡、菜单/非第一人称、离线或超时后自动恢复。AWP/AUG/G3SG1 等开镜或 R8 蓄力状态不在 GSI 中，可用这个临时覆盖修正。\n\n配置说明始终同时为英文和中文；切换界面语言只改 language 值。\n\n提醒：Valve 官方服务器会检测输入自动化并可能踢出对局；完美世界竞技平台规则将鼠标宏列为作弊。请自行评估账号风险。",
             env!("CARGO_PKG_VERSION")
         )
     } else {
         format!(
-            "CS2 Strafe v{}\n\nHotkey: only {toggle} enables/pauses (edit hotkey_toggle in the config); double-clicking the tray icon is equivalent. PgUp/PgDn timing shortcuts and manual tap tuning were removed.\n\nTiming is calculated automatically from estimated speed. Fresh defaults: AK-47 215 u/s group, Balanced preset. Right-click > Held-speed group and pick the group matching your held weapon/item/scope or charge state; same-speed states share one group. Each group only offers Steady, Balanced and Agile presets, stored independently. The Force presets parent shows the current millisecond baseline and each child shows its preset in ms.\n\nReset config to defaults restores AK-47 215 Balanced, Balanced for every group, English UI, notifications ON, GSI features ON and default hotkey/options.\n\nGSI: copy gsi\\gamestate_integration_cs2_counter_strafe.cfg from the release package into CS2's game\\csgo\\cfg and restart the game. The macro only receives game snapshots on 127.0.0.1:36521; it does not read memory or inject through GSI. Only explicit playing + health>0 (the local first-person view) drives auto-group. Local death or spectating releases taps and pauses injection even if the spectated target has health>0; that target's health/weapon never resume input or change groups. Respawn restores according to your manual switch, never overriding a manual pause. Picking a group manually turns GSI auto-group off. Scoped AWP/AUG/G3SG1 etc. and R8 charge are not reported by GSI and still need manual selection.\n\nConfig explanations always include both English and Chinese. Switching the interface language only changes the language value.\n\nThe model tracks Left Shift walk and Ctrl crouch and scales the reverse tap with estimated speed. Diagonal-to-straight releases do not trigger; a full counter is injected only when the last movement key is released.\n\nReminder: Valve official servers detect input automation and may kick you; Perfect World Arena rules classify mouse macros as cheating. Assess your account risk yourself.",
+            "CS2 Strafe v{}\n\nHotkey: only {toggle} enables/pauses (edit hotkey_toggle in the config); double-clicking the tray icon is equivalent. PgUp/PgDn timing shortcuts and manual tap tuning were removed.\n\nTiming is calculated automatically from estimated speed. Fresh defaults: AK-47 215 u/s group, Balanced preset. Right-click > Held-speed group and pick the group matching your held weapon/item/scope or charge state; same-speed states share one group. Each group only offers Steady, Balanced and Agile presets, stored independently. The Force presets parent shows the current millisecond baseline and each child shows its preset in ms.\n\nReset config to defaults restores AK-47 215 Balanced, Balanced for every group, English UI, notifications ON, GSI permanently on (no switches) and default hotkey/options.\n\nGSI: copy gsi\\gamestate_integration_cs2_counter_strafe.cfg from the release package into CS2's game\\csgo\\cfg and restart the game. The macro only receives game snapshots on 127.0.0.1:36521; it does not read memory or inject through GSI. Only explicit playing + health>0 (the local first-person view) drives auto-group. Local death or spectating releases taps and pauses injection even if the spectated target has health>0; that target's health/weapon never resume input or change groups. Respawn restores according to your manual switch, never overriding a manual pause. GSI auto-group and local death/spectator pause are permanently on: there are no switches in the tray or config. Picking a group manually never turns GSI off: the clicked group is saved as the manual fallback and, while the local player is alive, temporarily overrides only the currently held weapon. Changing weapon, death, menu/non-first-person view, going offline or timeout resumes automatic selection. Scoped AWP/AUG/G3SG1 etc. and R8 charge are not reported by GSI; use this temporary override to correct them.\n\nConfig explanations always include both English and Chinese. Switching the interface language only changes the language value.\n\nThe model tracks Left Shift walk and Ctrl crouch and scales the reverse tap with estimated speed. Diagonal-to-straight releases do not trigger; a full counter is injected only when the last movement key is released.\n\nReminder: Valve official servers detect input automation and may kick you; Perfect World Arena rules classify mouse macros as cheating. Assess your account risk yourself.",
             env!("CARGO_PKG_VERSION")
         )
     };
