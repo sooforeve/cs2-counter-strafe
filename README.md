@@ -20,7 +20,7 @@ Windows 10/11 x64 的 CS2 急停工具。Rust + Win32，零第三方 crate，静
 
 1. 从 [GitHub Releases](https://github.com/sooforeve/cs2-counter-strafe/releases) 或 [Gitee 发行版](https://gitee.com/soforeve/cs2-counter-strafe/releases) 下载解压；旧版正在运行时先从旧托盘退出。
 2. 启动程序，再启动 CS2。只有 `cs2.exe` 在前台时才注入。
-3. 用 GSI：把 `gsi\gamestate_integration_cs2_counter_strafe.cfg` 复制到 CS2 的 `game\csgo\cfg\`，重启 CS2。托盘右键 → **CS2 GSI · 始终开启（状态）** 只读查看在线/暂停状态，没有开关。未安装 cfg、报文超时或遇到未识别武器时，继续使用手动回退组。
+3. 用 GSI：把 `gsi\gamestate_integration_cs2_counter_strafe.cfg` 复制到 CS2 的 `game\csgo\cfg\`，重启 CS2。GSI 永久开启且不占托盘菜单行，用户界面没有 GSI 开关或状态子菜单。未安装 cfg、报文超时或遇到未识别武器时，继续使用手动回退组。
 4. 右击托盘 → **Held-speed group / 手持速度分组** 可手动选组；同速对象共用一组。点选不会关闭 GSI：该组保存为手动回退，并在本人存活时临时手动覆盖当前手持武器，用于修正开镜/蓄力档；切枪、死亡/观战、菜单/非第一人称、离线或超时后恢复自动选组。
 5. 需要调整手感时，只在 **Force presets / 急停力度预设** 中为当前组选择稳健、均衡或灵敏。
 6. `RShift`（或双击托盘图标）暂停/恢复注入；托盘菜单退出。
@@ -142,6 +142,6 @@ cargo build --release
 
 仅支持 Windows 桌面会话，不支持 32 位、Linux、macOS、手机或主机；普通权限运行，如果 CS2 以管理员启动则本程序也需同权限。
 
-性能与内存：[v0.6.0 运行时空闲/GSI 采样](docs/benchmarks/v0.6.0/report.md)；[v0.5.1 急停负载内存基准](docs/benchmarks/v0.5.1/report.md)。Raw Input 独立镜像的开销与取舍见 [评估报告](docs/raw-input-evaluation.md)：原型空闲多占约 1.7–1.8 MiB 工作集，收益仅是重复诊断，未并入发布版。
+性能与内存：[v0.6.1 与无 GSI v0.5.1 的运行占用对比](docs/benchmarks/v0.6.1/report.md)（工作集约多 0.55 MiB、私有提交约多 0.16 MiB）；[v0.6.0 运行时空闲/GSI 采样](docs/benchmarks/v0.6.0/report.md)；[v0.5.1 急停负载内存基准](docs/benchmarks/v0.5.1/report.md)。Raw Input 独立镜像的开销与取舍见 [评估报告](docs/raw-input-evaluation.md)：原型空闲多占约 1.7–1.8 MiB 工作集，收益仅是重复诊断，未并入发布版。
 
 MIT 许可，见 [LICENSE](LICENSE)。与 Valve、Counter-Strike、完美世界均无关联。

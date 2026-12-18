@@ -20,7 +20,7 @@ A counter-strafe tool for CS2 on Windows 10/11 x64, written in Rust with Win32. 
 
 1. Download and extract the latest release from [GitHub Releases](https://github.com/sooforeve/cs2-counter-strafe/releases) or [Gitee Releases](https://gitee.com/soforeve/cs2-counter-strafe/releases). If an older version is running, exit it from its tray icon first.
 2. Start this tool, then start CS2. Input is injected only while `cs2.exe` is in the foreground.
-3. For GSI, copy `gsi\gamestate_integration_cs2_counter_strafe.cfg` to CS2's `game\csgo\cfg\` and restart CS2. Right-click the tray icon → **CS2 GSI · always on (status)** to view online/hold status read-only; there are no switches. Without the cfg, after a snapshot timeout, or for an unknown weapon, the manual fallback remains active.
+3. For GSI, copy `gsi\gamestate_integration_cs2_counter_strafe.cfg` to CS2's `game\csgo\cfg\` and restart CS2. GSI is permanently on and has no tray-menu row: no GSI switch or status submenu is shown. Without the cfg, after a snapshot timeout, or for an unknown weapon, the manual fallback remains active.
 4. Right-click the tray icon → **Held-speed group** to choose a group manually; same-speed states share one group. Clicking never turns GSI off: the group is saved as the manual fallback and, while the local player is alive, temporarily overrides only the currently held weapon for scoped/charged states. Changing weapon, death/spectating, menu/non-first-person view, going offline or timeout resumes auto-group.
 5. To change the feel, use **Force presets** for the current group and choose Steady, Balanced, or Agile.
 6. `RShift` (or double-clicking the tray icon) pauses/resumes injection. Exit from the tray menu.
@@ -142,6 +142,6 @@ cargo build --release
 
 Windows desktop sessions only. No 32-bit, Linux, macOS, mobile, or console support. Run at normal privilege; if CS2 runs as administrator, this tool needs the same elevation.
 
-Performance and memory: [v0.6.0 runtime idle/GSI samples](docs/benchmarks/v0.6.0/report.md) and [v0.5.1 tap-load memory benchmark](docs/benchmarks/v0.5.1/report.md). Raw Input mirror evaluation: [report](docs/raw-input-evaluation.md) — the prototype added roughly 1.7–1.8 MiB idle working set for diagnostic-only duplication, so it was not merged (reports in Chinese).
+Performance and memory: [v0.6.1 runtime versus the original no-GSI v0.5.1](docs/benchmarks/v0.6.1/report.md) (about +0.55 MiB working set and +0.16 MiB private commit), [v0.6.0 runtime idle/GSI samples](docs/benchmarks/v0.6.0/report.md) and [v0.5.1 tap-load memory benchmark](docs/benchmarks/v0.5.1/report.md). Raw Input mirror evaluation: [report](docs/raw-input-evaluation.md) — the prototype added roughly 1.7–1.8 MiB idle working set for diagnostic-only duplication, so it was not merged (reports in Chinese).
 
 MIT licensed, see [LICENSE](LICENSE). Not affiliated with Valve, Counter-Strike, or Perfect World.

@@ -381,72 +381,7 @@ fn show_menu(hwnd: Hwnd) {
             tr("System notification hints", "系统通知提示"),
         );
 
-        // GSI behavior is permanently on. This submenu is read-only status and
-        // help; there are no toggle commands to disable any of the three behaviors.
-        let gsi_menu = CreatePopupMenu();
-        if !gsi_menu.is_null() {
-            let state = if GSI_PAUSED.load(Relaxed) {
-                tr("death/spectator hold", "死亡/观战暂停中")
-            } else if GSI_ONLINE.load(Relaxed)
-                && GSI_OVERRIDE_WEAPON
-                    .lock()
-                    .map(|g| g.is_some())
-                    .unwrap_or(false)
-            {
-                tr(
-                    "online · temporary manual override",
-                    "在线 · 当前武器临时手动覆盖",
-                )
-            } else if GSI_ONLINE.load(Relaxed) {
-                tr("online", "在线")
-            } else {
-                tr("listening", "等待游戏报文")
-            };
-            let readonly = MF_STRING | MF_GRAYED;
-            append(
-                gsi_menu,
-                readonly,
-                0,
-                &format!("http://127.0.0.1:{} · {state}", super::gsi::PORT),
-            );
-            append(
-                gsi_menu,
-                readonly,
-                0,
-                tr(
-                    "✓ Always on: auto-select held-speed group by weapon",
-                    "✓ 始终开启：按手持武器自动选组",
-                ),
-            );
-            append(
-                gsi_menu,
-                readonly,
-                0,
-                tr(
-                    "✓ Always on: pause on local death / spectating, resume on respawn",
-                    "✓ 始终开启：本人死亡/观战暂停，复活后恢复",
-                ),
-            );
-            append(gsi_menu, MF_SEPARATOR, 0, "");
-            append(
-                gsi_menu,
-                readonly,
-                0,
-                tr(
-                    "No switches: these behaviors cannot be turned off in the tray or config.",
-                    "以上行为永久开启，托盘和配置均无开关。",
-                ),
-            );
-            append(gsi_menu, readonly, 0, tr("Death/spectating releases macro-owned injections; ignores the spectated target's health/weapon. Manual pause still takes precedence.", "死亡/观战时释放宏注入，不采信观战对象的血量/武器；手动暂停仍优先。"));
-            append(gsi_menu, readonly, 0, tr("To correct scope/charge states GSI cannot report, click a held-speed group: it becomes the saved fallback and temporarily overrides only the current local weapon until weapon change, death, menu/inactive view or offline.", "开镜/蓄力等 GSI 无法识别的状态：直接点选手持速度分组，它会保存为回退组，并仅对当前本地武器临时覆盖；切枪、死亡、菜单/非第一人称或离线后恢复自动。"));
-            append(
-                menu,
-                MF_POPUP,
-                gsi_menu as usize,
-                tr("CS2 GSI · always on (status)", "CS2 GSI · 始终开启（状态）"),
-            );
-        }
-
+        // GSI stays permanently on but is intentionally hidden from the tray menu.
         let langs = CreatePopupMenu();
         if !langs.is_null() {
             append(langs, checked(!zh), CMD_LANG_EN as usize, "English");
