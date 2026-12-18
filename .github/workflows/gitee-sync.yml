@@ -1,0 +1,50 @@
+name: Sync GitHub to Gitee
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-mirror
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out complete history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Push main and tags to Gitee
+        shell: bash
+        env:
+          GITEE_USERNAME: soforeve
+          GITEE_REPO: cs2-counter-strafe
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "::error::GITEE_TOKEN Actions secret is missing"
+            exit 1
+          fi
+          auth=$(printf '%s:%s' "$GITEE_USERNAME" "$GITEE_TOKEN" | base64 -w0)
+          remote="https://gitee.com/${GITEE_USERNAME}/${GITEE_REPO}.git"
+          local_sha=$(git rev-parse HEAD)
+          echo "Mirroring $local_sha to $GITEE_USERNAME/$GITEE_REPO"
+          git -c http.https://gitee.com/.extraheader="Authorization: Basic $auth" push "$remote" "HEAD:refs/heads/main" --tags
+          remote_sha=$(git ls-remote "$remote" refs/heads/main | cut -f1)
+          if [ "$remote_sha" != "$local_sha" ]; then
+            echo "::error::Gitee main is $remote_sha after push; expected $local_sha"
+            exit 1
+          fi
+          echo "Verified Gitee main at $remote_sha"
+          git ls-remote --tags "$remote"
