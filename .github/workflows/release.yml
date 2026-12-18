@@ -69,3 +69,30 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $files = @(Get-ChildItem dist -File | ForEach-Object { $_.FullName })
           gh release create $tag @files --title "cs2-counter-strafe $tag" --generate-notes
+
+  publish-gitee:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cs2-counter-strafe-windows-x64
+          path: dist
+
+      - name: Read release notes from GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body > release-notes.md
+
+      - name: Create or update Gitee release and upload assets
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: soforeve
+          GITEE_REPO: cs2-counter-strafe
+          RELEASE_NOTES_FILE: release-notes.md
+        run: bash scripts/publish-gitee-release.sh "$GITHUB_REF_NAME" dist

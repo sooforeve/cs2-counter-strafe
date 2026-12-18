@@ -17,7 +17,7 @@ A counter-strafe tool for CS2 on Windows 10/11 x64, written in Rust with Win32. 
 
 ## Quick Start
 
-1. Download and extract the latest [Release](https://github.com/sooforeve/cs2-counter-strafe/releases). If an older version is running, exit it from its tray icon first.
+1. Download and extract the latest release from [GitHub Releases](https://github.com/sooforeve/cs2-counter-strafe/releases) or [Gitee Releases](https://gitee.com/soforeve/cs2-counter-strafe/releases). If an older version is running, exit it from its tray icon first.
 2. Start this tool, then start CS2. Input is injected only while `cs2.exe` is in the foreground.
 3. Right-click the tray icon → **Held-speed group** and choose the group matching your current held state. The tool does not read game state, so **the group is selected manually**.
 4. To change the feel, use **Force presets** for the current group and choose Steady, Balanced, or Agile.
