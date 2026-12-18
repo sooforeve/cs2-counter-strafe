@@ -41,7 +41,7 @@ jobs:
           $stage = "dist/cs2-counter-strafe-v$version-win-x64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target/release/cs2-counter-strafe.exe $stage
-          Copy-Item README.md, LICENSE, CHANGELOG.md $stage
+          Copy-Item README.md, README.en.md, LICENSE, CHANGELOG.md $stage
           Copy-Item config.example.ini (Join-Path $stage "cs2-counter-strafe.ini")
           Copy-Item docs $stage -Recurse
           $zip = "dist/cs2-counter-strafe-v$version-win-x64.zip"
