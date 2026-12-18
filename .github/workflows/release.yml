@@ -44,6 +44,7 @@ jobs:
           Copy-Item README.md, README.en.md, LICENSE, CHANGELOG.md $stage
           Copy-Item config.example.ini (Join-Path $stage "cs2-counter-strafe.ini")
           Copy-Item docs $stage -Recurse
+          Copy-Item gsi $stage -Recurse
           $zip = "dist/cs2-counter-strafe-v$version-win-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()

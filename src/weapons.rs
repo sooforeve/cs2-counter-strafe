@@ -154,6 +154,81 @@ pub fn group_for_speed(speed: u16) -> Option<usize> {
     SPEED_GROUPS.iter().position(|g| g.speed == speed)
 }
 
+/// Resolve a CS2 GSI weapon name to its ordinary/unscoped speed group.
+///
+/// GSI identifies the weapon, not every movement modifier. It does not report
+/// zoom state or whether R8 is charging, so `weapon_awp` here means the
+/// unscoped 200 group, and the scoped/charged states still require the user's
+/// manual group. Unknown/future names return None and keep the manual fallback.
+pub fn gsi_weapon_group(name: &str) -> Option<usize> {
+    let name = name.trim().to_ascii_lowercase();
+    if name.starts_with("weapon_knife")
+        || name == "weapon_bayonet"
+        || name == "weapon_c4"
+        || name == "weapon_healthshot"
+    {
+        return Some(0); // 250: every knife, C4, Healthshot
+    }
+    match name.as_str() {
+        // 245: six utility types
+        "weapon_decoy"
+        | "weapon_flashbang"
+        | "weapon_hegrenade"
+        | "weapon_incgrenade"
+        | "weapon_molotov"
+        | "weapon_smokegrenade" => Some(1),
+        // 240: ordinary pistols, MAC-10, MP9, PP-Bizon
+        "weapon_glock"
+        | "weapon_hkp2000"
+        | "weapon_usp_silencer"
+        | "weapon_p250"
+        | "weapon_fiveseven"
+        | "weapon_tec9"
+        | "weapon_cz75a"
+        | "weapon_elite"
+        | "weapon_mac10"
+        | "weapon_mp9"
+        | "weapon_bizon" => Some(2),
+        "weapon_mp5sd" => Some(3), // 235
+        // 230: Desert Eagle, P90, UMP-45, SSG 08, Zeus
+        "weapon_deagle" | "weapon_p90" | "weapon_ump45" | "weapon_ssg08" | "weapon_taser" => {
+            Some(4)
+        }
+        // 225: M4A4 (weapon_m4a1), M4A1-S, MAG-7
+        "weapon_m4a1" | "weapon_m4a1_silencer" | "weapon_mag7" => Some(5),
+        // 220: AUG/FAMAS/MP7/Nova and R8 normal. AUG's toggled scope and R8's
+        // held primary attack are slower states not distinguished by weapon name.
+        "weapon_aug" | "weapon_famas" | "weapon_mp7" | "weapon_nova" | "weapon_revolver" => Some(6),
+        // 215: AK-47, Galil, XM1014, and G3SG1/SCAR-20 unscoped.
+        "weapon_ak47" | "weapon_galilar" | "weapon_xm1014" | "weapon_g3sg1" | "weapon_scar20" => {
+            Some(7)
+        }
+        // 210: SG 553 unscoped, Sawed-Off.
+        "weapon_sg556" | "weapon_sawedoff" => Some(8),
+        "weapon_awp" => Some(9),   // 200: unscoped only
+        "weapon_m249" => Some(10), // 195
+        // 180 is R8 charging: same weapon_revolver, cannot be inferred from name.
+        // 150: Negev or scoped AUG/SG 553; only Negev is unambiguous here.
+        "weapon_negev" => Some(12),
+        // 120/100 scoped G3SG1/SCAR-20/AWP have no distinct GSI weapon names.
+        _ => None,
+    }
+}
+
+/// Weapons whose GSI name alone is insufficient for every movement state.
+/// Auto selection uses their ordinary group; auto-selection logs mention the caveat.
+pub fn gsi_state_dependent(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "weapon_awp"
+            | "weapon_aug"
+            | "weapon_sg556"
+            | "weapon_g3sg1"
+            | "weapon_scar20"
+            | "weapon_revolver"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +274,105 @@ mod tests {
         assert_eq!(group_for_speed(150), Some(12));
         assert_eq!(SPEED_GROUPS[12].speed, 150);
         assert!(group_for_speed(151).is_none());
+    }
+
+    #[test]
+    fn gsi_names_cover_every_unambiguous_group_and_aliases() {
+        let cases: &[(&str, usize)] = &[
+            ("weapon_knife", 0),
+            ("weapon_knife_t", 0),
+            ("weapon_knife_karambit", 0),
+            ("weapon_knife_butterfly", 0),
+            ("weapon_bayonet", 0),
+            ("weapon_c4", 0),
+            ("weapon_healthshot", 0),
+            ("weapon_decoy", 1),
+            ("weapon_flashbang", 1),
+            ("weapon_hegrenade", 1),
+            ("weapon_incgrenade", 1),
+            ("weapon_molotov", 1),
+            ("weapon_smokegrenade", 1),
+            ("weapon_glock", 2),
+            ("weapon_hkp2000", 2),
+            ("weapon_usp_silencer", 2),
+            ("weapon_p250", 2),
+            ("weapon_fiveseven", 2),
+            ("weapon_tec9", 2),
+            ("weapon_cz75a", 2),
+            ("weapon_elite", 2),
+            ("weapon_mac10", 2),
+            ("weapon_mp9", 2),
+            ("weapon_bizon", 2),
+            ("weapon_mp5sd", 3),
+            ("weapon_deagle", 4),
+            ("weapon_p90", 4),
+            ("weapon_ump45", 4),
+            ("weapon_ssg08", 4),
+            ("weapon_taser", 4),
+            ("weapon_m4a1", 5),
+            ("weapon_m4a1_silencer", 5),
+            ("weapon_mag7", 5),
+            ("weapon_aug", 6),
+            ("weapon_famas", 6),
+            ("weapon_mp7", 6),
+            ("weapon_nova", 6),
+            ("weapon_revolver", 6),
+            ("weapon_ak47", 7),
+            ("weapon_galilar", 7),
+            ("weapon_xm1014", 7),
+            ("weapon_g3sg1", 7),
+            ("weapon_scar20", 7),
+            ("weapon_sg556", 8),
+            ("weapon_sawedoff", 8),
+            ("weapon_awp", 9),
+            ("weapon_m249", 10),
+            ("weapon_negev", 12),
+        ];
+        for (name, group) in cases {
+            assert_eq!(
+                gsi_weapon_group(name),
+                Some(*group),
+                "{name} should map to {} u/s",
+                SPEED_GROUPS[*group].speed
+            );
+            assert!(gsi_weapon_group(&name.to_ascii_uppercase()) == Some(*group));
+        }
+        // Scoped/charged-only groups are deliberately never guessed from weapon name.
+        for group in [11usize, 13, 14] {
+            let speed = SPEED_GROUPS[group].speed;
+            assert!(
+                cases.iter().all(|(_, g)| *g != group),
+                "unexpected direct mapping to {speed}"
+            );
+        }
+    }
+
+    #[test]
+    fn gsi_unknown_or_state_dependent_names_do_not_crash_or_invent_groups() {
+        for unknown in [
+            "",
+            "weapon_unknown_future",
+            "ak47",
+            "weapon_c4_explosive",
+            "weapon_knife",
+        ] {
+            let _ = gsi_weapon_group(unknown);
+        }
+        assert_eq!(gsi_weapon_group("weapon_unknown_future"), None);
+        for name in [
+            "weapon_awp",
+            "weapon_aug",
+            "weapon_sg556",
+            "weapon_g3sg1",
+            "weapon_scar20",
+            "weapon_revolver",
+        ] {
+            assert!(gsi_state_dependent(name));
+        }
+        assert!(!gsi_state_dependent("weapon_ak47"));
+        assert!(!gsi_state_dependent("weapon_negev"));
+        // SSG 08 moves at 230 u/s in both scope slots according to weapon_speeds.csv.
+        assert_eq!(gsi_weapon_group("weapon_ssg08"), Some(4));
+        assert!(!gsi_state_dependent("weapon_ssg08"));
     }
 }

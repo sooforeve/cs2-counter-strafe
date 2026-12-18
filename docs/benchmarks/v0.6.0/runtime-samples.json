@@ -1,0 +1,482 @@
+[
+  {
+    "phase": "idle",
+    "t": 0.0,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12087296,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.03125
+  },
+  {
+    "phase": "idle",
+    "t": 0.25,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12087296,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.03125
+  },
+  {
+    "phase": "idle",
+    "t": 0.5,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12087296,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.03125
+  },
+  {
+    "phase": "idle",
+    "t": 0.75,
+    "ws": 12021760,
+    "priv": 2064384,
+    "peak": 12087296,
+    "handles": 154,
+    "threads": 6,
+    "cpu": 0.03125
+  },
+  {
+    "phase": "idle",
+    "t": 1.0,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 1.25,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 1.5,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 1.75,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 2.0,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 2.25,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 2.5,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 2.75,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 3.0,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 3.25,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 3.5,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 3.75,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 4.0,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 4.25,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 4.5,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 4.75,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 5.0,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 5.25,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 5.5,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "idle",
+    "t": 5.75,
+    "ws": 11784192,
+    "priv": 1826816,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 0.0,
+    "ws": 11825152,
+    "priv": 1830912,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 0.25,
+    "ws": 11825152,
+    "priv": 1830912,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 0.5,
+    "ws": 11833344,
+    "priv": 1843200,
+    "peak": 12091392,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 0.75,
+    "ws": 11837440,
+    "priv": 1843200,
+    "peak": 12140544,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 1.0,
+    "ws": 11837440,
+    "priv": 1843200,
+    "peak": 12140544,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 1.25,
+    "ws": 11837440,
+    "priv": 1843200,
+    "peak": 12140544,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 1.5,
+    "ws": 11837440,
+    "priv": 1843200,
+    "peak": 12140544,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 1.75,
+    "ws": 11837440,
+    "priv": 1843200,
+    "peak": 12144640,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 2.0,
+    "ws": 11841536,
+    "priv": 1855488,
+    "peak": 12144640,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 2.25,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12144640,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 2.5,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12144640,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 2.75,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 3.0,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 3.25,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 3.5,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 3.75,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 4.0,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 4.25,
+    "ws": 11845632,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 4.5,
+    "ws": 11849728,
+    "priv": 1855488,
+    "peak": 12152832,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.046875
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 4.75,
+    "ws": 11849728,
+    "priv": 1855488,
+    "peak": 12156928,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.0625
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 5.0,
+    "ws": 11849728,
+    "priv": 1855488,
+    "peak": 12156928,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.0625
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 5.25,
+    "ws": 11849728,
+    "priv": 1855488,
+    "peak": 12156928,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.0625
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 5.5,
+    "ws": 11849728,
+    "priv": 1855488,
+    "peak": 12156928,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.0625
+  },
+  {
+    "phase": "gsi-alive-dead-respawn",
+    "t": 5.75,
+    "ws": 11849728,
+    "priv": 1855488,
+    "peak": 12156928,
+    "handles": 155,
+    "threads": 6,
+    "cpu": 0.0625
+  }
+]

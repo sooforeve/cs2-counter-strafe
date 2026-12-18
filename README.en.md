@@ -5,7 +5,7 @@ English · [简体中文](README.md)
 A counter-strafe tool for CS2 on Windows 10/11 x64, written in Rust with Win32. No third-party crates, static CRT, purely user-mode input simulation.
 
 > [!WARNING]
-> This is input automation, not a Valve-approved way to play. Official Valve servers can detect it and may kick you from a match, and third-party competitive platforms may classify macros as cheating. Use it for offline practice or at your own risk. It does not read game memory, inject DLLs, or use the network.
+> This is input automation, not a Valve-approved way to play. Official Valve servers can detect it and may kick you from a match, and third-party competitive platforms may classify macros as cheating. Use it for offline practice or at your own risk. It does not read game memory or inject DLLs. Its only network activity is the loopback GSI receiver on `127.0.0.1:36521`; it makes no external connections.
 
 ## Features
 
@@ -13,21 +13,47 @@ A counter-strafe tool for CS2 on Windows 10/11 x64, written in Rust with Win32. 
 - **15 held-speed groups:** weapons and item/scope/charge states with the same speed share one group and one baseline.
 - **Three presets per group:** Steady, Balanced, and Agile are derived from that group's speed using a ground-movement model. **There is no manual tuning, no PgUp/PgDn timing control, and no command-line tap override.**
 - **Default: AK-47 group on Balanced:** 215 u/s with a 123 ms full-speed baseline. Every other group defaults to its own Balanced value too. These defaults apply to fresh or reset configurations only.
+- **GSI auto-group and death pause (on by default):** with the bundled game cfg installed, follow the local player's ordinary held weapon; pause and release injected keys on local death/spectating, then resume on respawn according to your manual switch. No game-memory reads.
 - Tray: English/Chinese switching (**English by default**), system notifications toggle, and reset to defaults. Generated config comments are always bilingual English + Chinese.
 
 ## Quick Start
 
 1. Download and extract the latest release from [GitHub Releases](https://github.com/sooforeve/cs2-counter-strafe/releases) or [Gitee Releases](https://gitee.com/soforeve/cs2-counter-strafe/releases). If an older version is running, exit it from its tray icon first.
 2. Start this tool, then start CS2. Input is injected only while `cs2.exe` is in the foreground.
-3. Right-click the tray icon → **Held-speed group** and choose the group matching your current held state. The tool does not read game state, so **the group is selected manually**.
-4. To change the feel, use **Force presets** for the current group and choose Steady, Balanced, or Agile.
-5. `RShift` (or double-clicking the tray icon) pauses/resumes injection. Exit from the tray menu.
+3. To use GSI, copy `gsi\gamestate_integration_cs2_counter_strafe.cfg` from the release package to CS2's `game\csgo\cfg\` and restart CS2. Right-click the tray icon → **CS2 GSI auto-group / death pause** shows status and toggles. Without the cfg, with GSI off, after a snapshot timeout, or for an unknown weapon, the manual fallback remains active.
+4. Right-click the tray icon → **Held-speed group** to choose a group manually. Clicking a manual group turns GSI auto-group off and saves that fallback; same-speed states share one group.
+5. To change the feel, use **Force presets** for the current group and choose Steady, Balanced, or Agile.
+6. `RShift` (or double-clicking the tray icon) pauses/resumes injection. Exit from the tray menu.
 
 Common groups: AK-47/Galil/XM1014 and similar **215**; M4A4/M4A1-S **225**; AWP unscoped **200**, scoped **100**; R8 normal **220**, primary-attack charge **180**; knife/C4/Healthshot **250**. See [weapon speeds](docs/weapon_speeds.csv) and the [research notes](docs/movement-speed-research.md) for all groups and sources (currently in Chinese).
 
 The tray also has: fire-only triggering, notification-hint toggle, English / 中文, reload config, **Reset config to defaults**, open logs, About, and Exit.
 
-Reset restores everything: AK-47 215 u/s Balanced, all groups on Balanced, English, notifications on, macro enabled, RShift. Upgrading preserves groups and per-group baselines from your old config; reset explicitly if you want the new defaults.
+Reset restores everything: AK-47 215 u/s Balanced, all groups on Balanced, English, notifications on, macro enabled, all three GSI features on, RShift. Upgrading preserves groups and per-group baselines from your old config; missing GSI keys default to on. Reset explicitly if you want the default group.
+
+## GSI auto-group and death gate
+
+```text
+CS2 --HTTP POST JSON--> 127.0.0.1:36521 (this app) -- group selection / input gate
+physical keyboard -- WH_KEYBOARD_LL --> estimator and tap -- SendInput --> CS2
+```
+
+GSI supplies game state, not physical keys or in-memory velocity. It neither replaces the low-level hook nor feeds the estimator nor injects anything. The HTTP receiver is loopback-only, bounds header/body size, rejects malformed requests with 400, and never lets parse errors affect the macro.
+
+| Local view in the snapshot | Classification | Group | Input gate |
+|---|---|---|---|
+| `activity = playing` and `health > 0` | Local player alive, first person | Local `active` weapon (or `reloading` during a switch) mapped to its ordinary group | Normal, still subject to `enabled` and foreground checks |
+| `activity = spectating`, regardless of `player.state.health` or the target's weapon | Local player dead/spectating | Saved manual fallback; spectated weapon never used | GSI pause immediately; discard estimated momentum, partial-release combo and held-key start times |
+| `activity = playing` and `health = 0` | Local player dead | Same as above | Same as above |
+| Menu/text input, missing `playing` or usable `health`, other unknown state | Not local gameplay view | Manual fallback | Clear GSI-layer pause and estimator; manual switch still applies |
+| No valid snapshot for more than 3500 ms (heartbeat configured at 1 s) | Offline | Manual fallback | Clear GSI-layer pause so a closed game cannot leave you permanently dead-paused |
+
+- **Two pause layers:** GSI death only changes `GSI_PAUSED`, never `ENABLED` or your saved config. If you paused manually with RShift, respawn clears only the GSI layer and the macro stays paused. If it was enabled, injection resumes automatically after respawn. Manual pause takes precedence.
+- **Release and no inheritance:** entering GSI pause releases only macro-injected keys still owned by the macro and not physically held by you; momentum is discarded under the same state lock. An old hold timer can release only the bits it still owns. Physical keys and modifiers remain tracked while dead, but a direction key held continuously through death must be pressed again after respawn and cannot reuse pre-death momentum or release history.
+- **Automatic group is not persisted:** `active_speed` always stores the manual/fallback group. A GSI-selected group affects only runtime estimation and timing. Choosing a group in the tray explicitly turns `gsi_auto_group` off and saves your choice.
+- **Mapping scope:** GSI names for all knives, C4/Healthshot, grenades, pistols, SMGs, rifles, shotguns, machine guns and Zeus are mapped. `weapon_m4a1` is M4A4 (225); M4A1-S is `weapon_m4a1_silencer` (225). Unknown names or a live packet with no current weapon fall back rather than retaining a possibly stale gun.
+- **States GSI cannot express:** scoped AWP 100, scoped G3SG1/SCAR-20 120, scoped AUG/SG 553 150 and R8 primary-attack charge 180 share ordinary weapon names but have no scope/charge flag in the snapshot. Auto uses only the ordinary group (AWP 200, G3SG1/SCAR-20 215, AUG 220, SG 553 210, R8 220); those slowed states still require manual selection. SSG 08 is 230 in both scope slots, so it needs no distinction.
+- **Configuration and verification boundary:** `gsi_enabled`, `gsi_auto_group`, and `gsi_pause_on_death` all default to `true` and can be toggled live from the tray, with changes saved. Classification and transitions are covered by unit tests and real local HTTP requests; no capture from a live CS2 match was available.
 
 ## How It Works
 
@@ -90,13 +116,16 @@ The config lives beside the executable at `cs2-counter-strafe.ini`; if that loca
 
 | Key | Default | Purpose |
 |---|---|---|
-| `active_speed` | `215` | Selected group; written back when changed in the tray |
+| `active_speed` | `215` | Saved manual/fallback group; written on manual tray selection, never overwritten by auto-group |
 | `tap_<speed>` | Balanced value | Full-speed baseline for that group; changed only through presets |
 | `min_hold_ms` | `20` | Minimum physical hold of a direction key before a release can trigger |
 | `fire_only` | `false` | Respond to releases only while left mouse is held |
 | `log_to_file` | `false` | Also write a local log |
 | `notifications` | `true` | Tray/system notification bubbles |
 | `language` | `en` | `en` English / `zh` Simplified Chinese |
+| `gsi_enabled` | `true` | Use local GSI snapshots; safely fall back without packets |
+| `gsi_auto_group` | `true` | Follow local alive weapon's ordinary group; manual tray choice turns it off |
+| `gsi_pause_on_death` | `true` | Release/pause on local death or spectating; never overrides manual pause |
 | `hotkey_toggle` | `RShift` | The only hotkey: enable/pause |
 
 Removed tuning keys such as `tap_step_ms`, `hotkey_scope`, `hotkey_increase`, and `hotkey_decrease` are silently ignored. Legacy `mode` and `tap_ms` have compatibility migration. See [CHANGELOG.md](CHANGELOG.md) for details.
@@ -116,6 +145,6 @@ cargo build --release
 
 Windows desktop sessions only. No 32-bit, Linux, macOS, mobile, or console support. Run at normal privilege; if CS2 runs as administrator, this tool needs the same elevation.
 
-Performance and memory: [v0.5.1 memory benchmark](docs/benchmarks/v0.5.1/report.md) (report in Chinese).
+Performance and memory: [v0.6.0 runtime idle/GSI samples](docs/benchmarks/v0.6.0/report.md) and [v0.5.1 tap-load memory benchmark](docs/benchmarks/v0.5.1/report.md). Raw Input mirror evaluation: [report](docs/raw-input-evaluation.md) — the prototype added roughly 1.7–1.8 MiB idle working set for diagnostic-only duplication, so it was not merged (reports in Chinese).
 
 MIT licensed, see [LICENSE](LICENSE). Not affiliated with Valve, Counter-Strike, or Perfect World.

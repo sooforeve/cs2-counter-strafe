@@ -1,5 +1,26 @@
 # 更新日志
 
+## v0.6.0 — 2026-12-18
+
+新增 CS2 GSI 自动选组与本人死亡/观战暂停；Raw Input 独立镜像经量化评估后未并入。
+
+### 新增
+- **GSI 回环接收与普通档自动选组**：以零第三方 crate 的手写 JSON 读取和本机 HTTP 接收器读取 `player.activity`、`player.state.health`、`player.weapons`。随包新增 [gsi/gamestate_integration_cs2_counter_strafe.cfg](gsi/gamestate_integration_cs2_counter_strafe.cfg)，复制到 CS2 `game/csgo/cfg` 并重启游戏后，游戏向 `http://127.0.0.1:36521/` 推送；仅监听回环，限制请求头/正文、错误请求返回 400。未装 cfg 或超时 3500 ms 自动离线回退手动组。
+- **武器基础映射**：全部刀/C4/Healthshot、投掷物、手枪、MAC-10/MP9/Bizon/MP5-SD、Deagle/P90/UMP-45/SSG 08/Zeus、M4A4(`weapon_m4a1`)/M4A1-S/MAG-7、AUG/FAMAS/MP7/Nova/R8、AK/Galil/XM1014/G3SG1/SCAR-20、SG 553/Sawed-Off、AWP、M249、Negev；优先 `active`，切枪瞬间可回退 `reloading`，忽略 holstered。未识别武器、缺少当前武器均回退手动，不沿用过期组。GSI 不报告开镜或 R8 蓄力：仅自动映射普通档（AWP 200、G3SG1/SCAR-20 215、AUG 220、SG 553 210、R8 220）；开镜 100/120/150 和 R8 蓄力 180 仍手动。SSG 08 开镜/普通同为 230，无需区分。
+- **只信本地第一人称存活**：只有 `activity == "playing"` 且 `player.state.health > 0` 才允许自动选组并解除 GSI 层暂停。`playing + health = 0` 或 `spectating` 均为本地死亡；即使观战对象的 `health > 0` 且手持 AWP，也立刻暂停并恢复手动回退组，绝不切到观战目标武器。
+- **自动暂停与安全恢复**：进入死亡/观战暂停时原子关闭输入门控，只抬起仍由宏拥有且用户没有物理按住的注入键，清空估速、半截松键组合与按住起始；计时器只释放自己仍拥有的位，防止死亡后迟到的旧计时器释放新注入或物理键。复活只解除 GSI 层，绝不修改 `ENABLED` 或覆盖手动暂停。贯穿死亡按住的键需重新按下，不继承死亡前动量。菜单/非游戏状态或心跳超时会解除 GSI 门控并手动回退，避免永久卡在死亡暂停；重载/重置配置时若仍有新鲜的本地死亡快照则保持暂停，不会短暂重开注入。
+- **运行时组与手动组分离**：新增 `MANUAL_GROUP` 保存手动回退，`ACTIVE_GROUP` 为运行时生效组。GSI 自动选组只切后者并与估速共用状态锁，不写 `active_speed`；托盘手动点选分组会关闭并保存 `gsi_auto_group = false`，以该组为回退。托盘新增 GSI 子菜单（启用/自动选组/死亡暂停）、在线/暂停/自动状态；死亡暂停时显示灰色图标但不改变用户总开关。
+- **配置**：`gsi_enabled`、`gsi_auto_group`、`gsi_pause_on_death` 默认均 `true`；旧配置缺少键自动采用新默认，非法值告警并回退 true。生成的完整双语 INI、重置确认/说明与 README 中英文均更新。原 `active_speed` 手动/回退语义保留。
+
+### 性能评估：Raw Input 未并入
+- 现有 `WH_KEYBOARD_LL` 已过滤自身注入并独立维护 `phys_down`/`mods`，Raw Input 与之重复且不提供速度。仓库外原型实测：空闲多一个消息窗口线程后工作集平均增加 **1.689 MiB**（5.440→7.129 MiB），私有提交增加 **0.283 MiB**，多 1 线程、33 句柄。`SendInput` 注入的 400,000 个事件收到 0 个 `WM_INPUT`，无法用其量化每事件 CPU，未编造数字。仅为诊断性重复、收益未证实，故不加常驻第二输入源；详见 [docs/raw-input-evaluation.md](docs/raw-input-evaluation.md)。
+- v0.6.0 最终发布 exe：614,912 字节（较 v0.5.1 +60,928），托盘空闲工作集约 11.25 MiB、私有提交 1.752 MiB、6 线程；5.75 秒 24 次真实本地 GSI 状态请求期间工作集约 11.29 MiB、私有提交约 1.746–1.770 MiB，未见持续增长。CPU 计数在该短样本中低于一个 15.625 ms 刻度，不外推。这是短时单机采样，详见 [v0.6.0 运行时报告](docs/benchmarks/v0.6.0/report.md)。
+
+### 验证
+- `cargo fmt --all -- --check`、`cargo clippy --all-targets --release -- -D warnings`、`cargo test --release`：**51 项通过**。新增覆盖严格 JSON/转义/畸形/边界、HTTP Content-Length 边界、活跃/装填/收起武器、观战目标正血量仍为本地死亡、死亡/复活/手动暂停分层、自动组不覆盖手动快照、未识别/缺武器回退、完整武器名映射、旧配置兼容与 GSI 非法布尔。
+- 隔离副本真实启动：托盘创建、回环端口就绪；真实 POST 验证 AK215→M4A4 225→观战回退215并暂停→复活/持 AWP 自动200→未知武器回退；非法 JSON/GET 返回 400 后进程仍存活。v0.6.0.0 版本资源与发布哈希见报告。
+- **未验证**：真实 CS2 对局中的 GSI 字段原始抓包、开镜/蓄力自动判断、实机死亡时正在注入的物理键盘回放、Raw Input 真实硬件的每键 CPU。以上限制已写入文档。
+
 ## v0.5.1 — 2026-12-18
 
 界面与配置文案精简：去掉“自适应 / Adaptive / adaptive”标签。

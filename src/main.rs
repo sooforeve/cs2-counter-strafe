@@ -33,6 +33,7 @@
 #![allow(clippy::upper_case_acronyms)]
 
 mod config;
+mod gsi;
 mod i18n;
 mod tray;
 mod weapons;
@@ -43,7 +44,9 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed,
+};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -387,8 +390,24 @@ static STATE: Mutex<State> = Mutex::new(State {
 });
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
-/// 当前手持速度组下标（weapons::SPEED_GROUPS）；自适应上限由它唯一决定。
+/// Effective held-speed group used by the estimator and trigger. GSI may select it
+/// automatically without touching the saved manual fallback or the INI.
 static ACTIVE_GROUP: AtomicUsize = AtomicUsize::new(weapons::DEFAULT_ACTIVE_GROUP);
+/// User's saved manual choice; restored when GSI is disabled/offline/unknown.
+static MANUAL_GROUP: AtomicUsize = AtomicUsize::new(weapons::DEFAULT_ACTIVE_GROUP);
+/// GSI settings are deliberately separate from ENABLED: automatic death pause
+/// must never overwrite the user's manual pause preference.
+static GSI_FEATURE_ENABLED: AtomicBool = AtomicBool::new(true);
+static GSI_AUTO_GROUP: AtomicBool = AtomicBool::new(true);
+static GSI_PAUSE_ON_DEATH: AtomicBool = AtomicBool::new(true);
+/// True only while the local player's own GSI view is dead or spectating.
+static GSI_PAUSED: AtomicBool = AtomicBool::new(false);
+/// True while ACTIVE_GROUP is currently supplied by GSI rather than MANUAL_GROUP.
+static GSI_AUTO_ACTIVE: AtomicBool = AtomicBool::new(false);
+static GSI_ONLINE: AtomicBool = AtomicBool::new(false);
+/// 0 = inactive/unknown, 1 = local playing with health>0, 2 = local dead/spectating.
+static GSI_PRESENCE: AtomicU8 = AtomicU8::new(0);
+static GSI_LAST_WEAPON: Mutex<String> = Mutex::new(String::new());
 /// 每个同速组独立的满速基准毫秒；相同速度的武器/道具共用一个原子。
 static GROUP_TAP_MS: [AtomicU64; weapons::SPEED_GROUP_COUNT] =
     [const { AtomicU64::new(DEFAULT_TAP_MS) }; weapons::SPEED_GROUP_COUNT];
@@ -419,7 +438,7 @@ fn show_message(title: &str, text: &str, error: bool) {
 fn current_config() -> config::Config {
     config::Config {
         enabled: ENABLED.load(Relaxed),
-        active_speed: weapons::SPEED_GROUPS[ACTIVE_GROUP.load(Relaxed)].speed,
+        active_speed: weapons::SPEED_GROUPS[MANUAL_GROUP.load(Relaxed)].speed,
         tap_ms: std::array::from_fn(|i| GROUP_TAP_MS[i].load(Relaxed)),
         min_hold_ms: MIN_HOLD_MS.load(Relaxed),
         fire_only: FIRE_ONLY.load(Relaxed),
@@ -427,13 +446,40 @@ fn current_config() -> config::Config {
         hotkey_toggle: TOGGLE_VK.load(Relaxed),
         notifications: NOTIFICATIONS.load(Relaxed),
         language: i18n::current(),
+        gsi_enabled: GSI_FEATURE_ENABLED.load(Relaxed),
+        gsi_auto_group: GSI_AUTO_GROUP.load(Relaxed),
+        gsi_pause_on_death: GSI_PAUSE_ON_DEATH.load(Relaxed),
     }
 }
 
 fn apply_config(cfg: &config::Config) {
     ENABLED.store(cfg.enabled, Relaxed);
     let group = weapons::group_for_speed(cfg.active_speed).unwrap_or(weapons::DEFAULT_ACTIVE_GROUP);
+    MANUAL_GROUP.store(group, Relaxed);
     ACTIVE_GROUP.store(group, Relaxed);
+    GSI_FEATURE_ENABLED.store(cfg.gsi_enabled, Relaxed);
+    GSI_AUTO_GROUP.store(cfg.gsi_auto_group, Relaxed);
+    GSI_PAUSE_ON_DEATH.store(cfg.gsi_pause_on_death, Relaxed);
+    // A reload starts from the saved manual state; a fresh valid packet re-applies
+    // live GSI selection. Old automatic selection is never persisted as manual.
+    GSI_AUTO_ACTIVE.store(false, Relaxed);
+    // Reloading/reset must not briefly reopen injection while the local player is
+    // still dead. Preserve only a fresh death gate whose enabling settings remain
+    // on; disabling GSI/pause or stale telemetry clears that layer and its motion.
+    let fresh = gsi::packet_age_ms().is_some_and(|age| age <= gsi::STALE_MS);
+    let keep_pause = cfg.gsi_enabled
+        && cfg.gsi_pause_on_death
+        && GSI_ONLINE.load(Relaxed)
+        && fresh
+        && GSI_PRESENCE.load(Relaxed) == 2;
+    if GSI_PAUSED.swap(keep_pause, Relaxed) && !keep_pause {
+        clear_gsi_motion();
+    }
+    if !cfg.gsi_enabled {
+        GSI_ONLINE.store(false, Relaxed);
+        GSI_PRESENCE.store(0, Relaxed);
+        set_last_weapon(None);
+    }
     for (i, ms) in cfg.tap_ms.iter().enumerate() {
         GROUP_TAP_MS[i].store(*ms, Relaxed);
     }
@@ -477,6 +523,449 @@ fn clamp_estimator_state(st: &mut State) {
         st.vx *= scale;
         st.vy *= scale;
     }
+}
+
+/// A GSI death/spectator gate is layered ABOVE the user's ENABLED preference.
+/// Both must allow input; resurrection only clears the GSI layer.
+fn gsi_gate_open() -> bool {
+    !GSI_PAUSED.load(Relaxed)
+}
+
+/// Drop momentum and partial-release history when entering/leaving a GSI pause.
+/// Physical key ownership and modifier state stay accurate. A direction key held
+/// through death has no trigger start time, so it must be pressed afresh after
+/// respawn; releasing the stale hold cannot inject or join an old combo.
+fn discard_motion_for_gsi_pause(st: &mut State, now: Instant) {
+    st.vx = 0.0;
+    st.vy = 0.0;
+    st.last_est = Some(now);
+    st.last_release = None;
+    st.released_combo = 0;
+    for (i, slot) in st.held_since.iter_mut().enumerate() {
+        if st.phys_down & (1u8 << i) != 0 {
+            *slot = None;
+        }
+    }
+}
+
+fn clear_gsi_motion() {
+    if let Ok(mut st) = STATE.lock() {
+        discard_motion_for_gsi_pause(&mut st, Instant::now());
+    }
+}
+
+/// Enter GSI auto-pause: atomically revoke the gate, release only macro-owned
+/// direction keys (never a key the user is physically holding), then clear the
+/// estimator. Safe to call repeatedly; only a real transition is logged.
+fn suspend_for_gsi_pause() {
+    let now = Instant::now();
+    let mut released = 0u8;
+    let Ok(mut st) = STATE.lock() else { return };
+    let held = st.tap_held;
+    st.tap_held = 0;
+    for (i, key) in KEYS.iter().enumerate() {
+        let bit = 1u8 << i;
+        if held & bit != 0 && st.phys_down & bit == 0 {
+            send_key(key.scan, true);
+            released |= bit;
+        }
+    }
+    discard_motion_for_gsi_pause(&mut st, now);
+    drop(st);
+    if i18n::is_zh() {
+        logln!("[GSI] 本地玩家死亡或观战中：已自动暂停急停注入（释放 {} 个宏按键，忽略观战对象血量/武器）", released.count_ones());
+    } else {
+        logln!("[GSI] Local player dead/spectating: injection auto-paused ({} macro key(s) released; spectated health/weapon ignored)", released.count_ones());
+    }
+}
+
+/// Shared lock discipline for group changes: swap the effective group and clamp
+/// the estimator under STATE, so a trigger never pairs a new speed cap with the
+/// old group's logic. GSI selection never writes MANUAL_GROUP or the config file.
+fn switch_runtime_group(group: usize, from_gsi: bool) -> Option<usize> {
+    let mut st = STATE.lock().ok()?;
+    let prev = ACTIVE_GROUP.swap(group, Relaxed);
+    if prev != group {
+        clamp_estimator_state(&mut st);
+    }
+    drop(st);
+    GSI_AUTO_ACTIVE.store(from_gsi, Relaxed);
+    Some(prev)
+}
+
+/// Drop automatic selection and make the saved manual group effective again.
+fn restore_manual_group() -> Option<usize> {
+    let was_auto = GSI_AUTO_ACTIVE.load(Relaxed);
+    let target = MANUAL_GROUP
+        .load(Relaxed)
+        .min(weapons::SPEED_GROUP_COUNT - 1);
+    let prev = switch_runtime_group(target, false)?;
+    if was_auto {
+        let zh = i18n::is_zh();
+        logln!(
+            "{}",
+            if zh {
+                format!(
+                    "[GSI] 结束自动选组，恢复手动回退组：{} u/s",
+                    weapons::SPEED_GROUPS[target].speed
+                )
+            } else {
+                format!(
+                    "[GSI] Auto group ended; restored manual fallback: {} u/s",
+                    weapons::SPEED_GROUPS[target].speed
+                )
+            }
+        );
+        let _ = prev;
+    }
+    Some(prev)
+}
+
+fn set_last_weapon(name: Option<&str>) -> bool {
+    if let Ok(mut last) = GSI_LAST_WEAPON.lock() {
+        let old = if let Some(n) = name {
+            std::mem::replace(&mut *last, n.to_string())
+        } else {
+            let old = std::mem::take(&mut *last);
+            return !old.is_empty();
+        };
+        old != name.unwrap_or("")
+    } else {
+        false
+    }
+}
+
+/// Apply the weapon's ordinary/unscoped group. Called only for an explicit live
+/// first-person local player; never from a dead/spectator packet.
+fn apply_gsi_auto_weapon(name: &str) {
+    if !GSI_FEATURE_ENABLED.load(Relaxed) || !GSI_AUTO_GROUP.load(Relaxed) {
+        return;
+    }
+    let changed = set_last_weapon(Some(name));
+    let Some(group) = weapons::gsi_weapon_group(name) else {
+        let was_auto = GSI_AUTO_ACTIVE.load(Relaxed);
+        restore_manual_group();
+        if changed || !was_auto {
+            if i18n::is_zh() {
+                logln!(
+                    "[GSI] 未识别/不支持自动映射的武器 {name}：保留手动回退组，不猜测开镜或蓄力"
+                );
+            } else {
+                logln!("[GSI] Unknown/unsupported weapon {name}: keeping manual fallback, not guessing scope/charge state");
+            }
+        }
+        return;
+    };
+    let was_auto = GSI_AUTO_ACTIVE.load(Relaxed);
+    let Some(prev) = switch_runtime_group(group, true) else {
+        return;
+    };
+    if changed || !was_auto {
+        let speed = weapons::SPEED_GROUPS[group].speed;
+        let deferred = if weapons::gsi_state_dependent(name) {
+            if i18n::is_zh() {
+                "；开镜/蓄力是另一档，GSI 不提供该状态时应手动选组"
+            } else {
+                "; scoped/charged is a different group and is not reported by GSI; select it manually when needed"
+            }
+        } else {
+            ""
+        };
+        if i18n::is_zh() {
+            logln!("[GSI] 自动选组：{name} -> {speed} u/s（基准组）{deferred}");
+        } else {
+            logln!("[GSI] Auto group: {name} -> {speed} u/s (base state){deferred}");
+        }
+        let _ = prev;
+    }
+}
+
+/// Entry point from the loopback receiver thread. Only state transitions are
+/// logged; GSI's heartbeat can arrive many times per second without disk churn.
+fn on_gsi_observation(obs: gsi::Observation) {
+    if !GSI_FEATURE_ENABLED.load(Relaxed) {
+        return;
+    }
+    gsi::mark_packet();
+    if !GSI_ONLINE.swap(true, Relaxed) {
+        if i18n::is_zh() {
+            logln!(
+                "[GSI] 已收到本机 CS2 状态快照：自动选组={}，死亡/观战暂停={}",
+                GSI_AUTO_GROUP.load(Relaxed),
+                GSI_PAUSE_ON_DEATH.load(Relaxed)
+            );
+        } else {
+            logln!(
+                "[GSI] Receiving local CS2 snapshots: auto-group={}, death/spectator pause={}",
+                GSI_AUTO_GROUP.load(Relaxed),
+                GSI_PAUSE_ON_DEATH.load(Relaxed)
+            );
+        }
+    }
+    match obs.presence {
+        gsi::Presence::Alive => {
+            GSI_PRESENCE.store(1, Relaxed);
+            if GSI_PAUSED.swap(false, Relaxed) {
+                clear_gsi_motion();
+                if i18n::is_zh() {
+                    logln!("[GSI] 本地玩家复活（playing 且 health>0）：解除 GSI 暂停，保留手动开关；死亡前的估速与半截组合已清零");
+                } else {
+                    logln!("[GSI] Local player respawned (playing, health>0): GSI pause cleared; manual switch preserved; pre-death momentum/partial combo discarded");
+                }
+            }
+            if GSI_AUTO_GROUP.load(Relaxed) {
+                if let Some(weapon) = obs.weapon.as_deref() {
+                    apply_gsi_auto_weapon(weapon);
+                } else {
+                    // A live player packet without an active/reloading weapon is
+                    // not enough evidence to keep a possibly stale weapon group.
+                    let changed = set_last_weapon(None);
+                    let was_auto = GSI_AUTO_ACTIVE.load(Relaxed);
+                    restore_manual_group();
+                    if (changed || was_auto) && i18n::is_zh() {
+                        logln!("[GSI] 存活快照没有当前武器：暂用手动回退组");
+                    }
+                }
+            }
+        }
+        gsi::Presence::Dead => {
+            GSI_PRESENCE.store(2, Relaxed);
+            set_last_weapon(None);
+            // Never use the spectated target's weapon to select a group.
+            restore_manual_group();
+            if GSI_PAUSE_ON_DEATH.load(Relaxed) {
+                if !GSI_PAUSED.swap(true, Relaxed) {
+                    suspend_for_gsi_pause();
+                }
+            } else if GSI_PAUSED.swap(false, Relaxed) {
+                clear_gsi_motion();
+            }
+        }
+        gsi::Presence::Inactive => {
+            GSI_PRESENCE.store(0, Relaxed);
+            set_last_weapon(None);
+            restore_manual_group();
+            if GSI_PAUSED.swap(false, Relaxed) {
+                clear_gsi_motion();
+                if i18n::is_zh() {
+                    logln!("[GSI] 离开对局视角（菜单/输入等非游戏状态）：解除 GSI 暂停并清空估速");
+                } else {
+                    logln!("[GSI] Left gameplay view (menu/text input/inactive): GSI pause cleared and estimator discarded");
+                }
+            }
+        }
+    }
+}
+
+/// Called once per second by the existing background thread. A missing/dead CS2
+/// must not leave the macro death-paused or auto-selected forever.
+fn gsi_watchdog() {
+    if !GSI_ONLINE.load(Relaxed) {
+        return;
+    }
+    if gsi::packet_age_ms().is_some_and(|age| age <= gsi::STALE_MS) {
+        return;
+    }
+    GSI_ONLINE.store(false, Relaxed);
+    GSI_PRESENCE.store(0, Relaxed);
+    set_last_weapon(None);
+    if GSI_PAUSED.swap(false, Relaxed) {
+        clear_gsi_motion();
+        if i18n::is_zh() {
+            logln!("[GSI] 状态快照超时：解除 GSI 门控，恢复手动开关控制，估速已清空");
+        } else {
+            logln!("[GSI] Snapshot timeout: GSI gate cleared, manual switch controls input again, estimator discarded");
+        }
+    }
+    restore_manual_group();
+    if i18n::is_zh() {
+        logln!(
+            "[GSI] 超时 {} ms 未收到快照，视为离线并回退手动分组",
+            gsi::packet_age_ms().unwrap_or(u64::MAX)
+        );
+    } else {
+        logln!(
+            "[GSI] No snapshot for over {} ms: offline, using manual fallback group",
+            gsi::STALE_MS
+        );
+    }
+}
+
+fn gsi_offline_reset() {
+    GSI_ONLINE.store(false, Relaxed);
+    GSI_PRESENCE.store(0, Relaxed);
+    set_last_weapon(None);
+    if GSI_PAUSED.swap(false, Relaxed) {
+        clear_gsi_motion();
+    }
+    if GSI_AUTO_ACTIVE.load(Relaxed) {
+        restore_manual_group();
+    }
+}
+
+fn set_gsi_enabled(v: bool) {
+    if GSI_FEATURE_ENABLED.swap(v, Relaxed) == v {
+        tray::refresh();
+        return;
+    }
+    if !v {
+        gsi_offline_reset();
+    }
+    persist_runtime_config();
+    let zh = i18n::is_zh();
+    logln!(
+        "{}",
+        if zh {
+            format!(
+                "[GSI] 状态集成已{}",
+                if v {
+                    "启用"
+                } else {
+                    "关闭，回退手动分组"
+                }
+            )
+        } else {
+            format!(
+                "[GSI] Integration {}",
+                if v {
+                    "ENABLED"
+                } else {
+                    "DISABLED; manual fallback restored"
+                }
+            )
+        }
+    );
+    tray::notify(
+        tr("CS2 Strafe · GSI", "CS2 急停宏 · GSI"),
+        if zh {
+            if v {
+                "GSI 已开启：等本机状态报文；未安装游戏端 cfg 时保持手动分组"
+            } else {
+                "GSI 已关闭：使用手动分组与手动开关"
+            }
+        } else if v {
+            "GSI ON: waiting for local snapshots; manual group stays active until the game cfg is installed and CS2 is running."
+        } else {
+            "GSI OFF: manual group and manual switch apply."
+        },
+        false,
+    );
+    tray::refresh();
+}
+
+fn set_gsi_auto_group(v: bool) {
+    if GSI_AUTO_GROUP.swap(v, Relaxed) == v {
+        tray::refresh();
+        return;
+    }
+    if !v {
+        restore_manual_group();
+    } else if GSI_FEATURE_ENABLED.load(Relaxed)
+        && GSI_ONLINE.load(Relaxed)
+        && GSI_PRESENCE.load(Relaxed) == 1
+    {
+        let weapon = GSI_LAST_WEAPON.lock().ok().map(|s| s.clone());
+        if let Some(name) = weapon.filter(|s| !s.is_empty()) {
+            apply_gsi_auto_weapon(&name);
+        }
+    }
+    persist_runtime_config();
+    let zh = i18n::is_zh();
+    logln!(
+        "{}",
+        if zh {
+            format!(
+                "[GSI] 自动选组已{}",
+                if v {
+                    "开启"
+                } else {
+                    "关闭，恢复并保存手动组"
+                }
+            )
+        } else {
+            format!(
+                "[GSI] Auto group {}",
+                if v {
+                    "ON"
+                } else {
+                    "OFF; manual group restored"
+                }
+            )
+        }
+    );
+    tray::notify(
+        tr("CS2 Strafe · GSI", "CS2 急停宏 · GSI"),
+        if zh {
+            if v {
+                "GSI 自动选组已开启（开镜/蓄力仍需手动）"
+            } else {
+                "GSI 自动选组已关闭，使用手动分组"
+            }
+        } else if v {
+            "GSI auto-group ON (scope/charge states still need manual selection)."
+        } else {
+            "GSI auto-group OFF; using the manual group."
+        },
+        false,
+    );
+    tray::refresh();
+}
+
+fn set_gsi_pause_on_death(v: bool) {
+    if GSI_PAUSE_ON_DEATH.swap(v, Relaxed) == v {
+        tray::refresh();
+        return;
+    }
+    if !v {
+        if GSI_PAUSED.swap(false, Relaxed) {
+            clear_gsi_motion();
+            if i18n::is_zh() {
+                logln!("[GSI] 死亡/观战自动暂停已关闭，解除门控并清空估速");
+            } else {
+                logln!(
+                    "[GSI] Death/spectator auto-pause OFF: gate cleared and estimator discarded"
+                );
+            }
+        }
+    } else if GSI_FEATURE_ENABLED.load(Relaxed)
+        && GSI_ONLINE.load(Relaxed)
+        && GSI_PRESENCE.load(Relaxed) == 2
+        && !GSI_PAUSED.swap(true, Relaxed)
+    {
+        suspend_for_gsi_pause();
+    }
+    persist_runtime_config();
+    let zh = i18n::is_zh();
+    logln!(
+        "{}",
+        if zh {
+            format!(
+                "[GSI] 死亡/观战自动暂停已{}",
+                if v { "开启" } else { "关闭" }
+            )
+        } else {
+            format!(
+                "[GSI] Death/spectator auto-pause {}",
+                if v { "ON" } else { "OFF" }
+            )
+        }
+    );
+    tray::notify(
+        tr("CS2 Strafe · GSI", "CS2 急停宏 · GSI"),
+        if zh {
+            if v {
+                "死亡/观战期间自动暂停注入，复活后按手动开关状态恢复"
+            } else {
+                "已关闭死亡/观战自动暂停"
+            }
+        } else if v {
+            "Injection pauses on local death/spectating and resumes on respawn unless manually paused."
+        } else {
+            "Death/spectator auto-pause is OFF."
+        },
+        false,
+    );
+    tray::refresh();
 }
 
 fn persist_runtime_config() -> bool {
@@ -706,23 +1195,20 @@ fn apply_tap_preset(preset: usize) {
     tray::refresh();
 }
 
-/// 选择当前手持速度/道具/开镜或蓄力状态所属的组；自适应始终使用该组的速度与独立力度。
+/// Manual tray selection. It is an explicit override: turn GSI auto-group off,
+/// save the clicked group as the manual/fallback choice, and make it effective
+/// immediately. GSI packets can never overwrite this saved choice.
 fn select_speed_group(group: usize) {
     let Some(g) = weapons::SPEED_GROUPS.get(group) else {
         return;
     };
-    // 与钩子/估速共用 STATE 锁：切换原子组并限制估速是一步，避免用旧组力度配新组上限。
-    let prev = match STATE.lock() {
-        Ok(mut st) => {
-            let prev = ACTIVE_GROUP.swap(group, Relaxed);
-            if prev != group {
-                clamp_estimator_state(&mut st);
-            }
-            prev
-        }
-        Err(_) => return,
+    let was_auto_setting = GSI_AUTO_GROUP.swap(false, Relaxed);
+    let prev_manual = MANUAL_GROUP.swap(group, Relaxed);
+    // Same STATE lock discipline as trigger: effective swap + clamp is atomic.
+    let Some(prev_effective) = switch_runtime_group(group, false) else {
+        return;
     };
-    if prev == group {
+    if !was_auto_setting && prev_manual == group && prev_effective == group {
         tray::refresh();
         return;
     }
@@ -731,28 +1217,54 @@ fn select_speed_group(group: usize) {
     let label = g.localized_label();
     if i18n::is_zh() {
         logln!(
-            "[托盘] 当前手持速度组：{} -> {} u/s（{}），满速基准 tap {} ms",
-            weapons::SPEED_GROUPS[prev].speed,
+            "[托盘] 手动手持速度组：{} -> {} u/s（{}），满速基准 tap {} ms；GSI 自动选组={}",
+            weapons::SPEED_GROUPS[prev_manual].speed,
             g.speed,
             label,
-            tap
+            tap,
+            if was_auto_setting {
+                "关闭（已保存手动选择）"
+            } else {
+                "保持关闭"
+            }
         );
         tray::notify(
             "CS2 急停宏 · 手持速度分组",
-            &format!("{} u/s：{}，满速基准 {} ms", g.speed, label, tap),
+            &format!(
+                "{} u/s：{}，满速基准 {} ms{}",
+                g.speed,
+                label,
+                tap,
+                if was_auto_setting {
+                    "；GSI 自动选组已关闭"
+                } else {
+                    ""
+                }
+            ),
             false,
         );
     } else {
         logln!(
-            "[Tray] Held-speed group: {} -> {} u/s ({}); full-speed baseline tap {} ms",
-            weapons::SPEED_GROUPS[prev].speed,
+            "[Tray] Manual held-speed group: {} -> {} u/s ({}); full-speed baseline tap {} ms; GSI auto-group={}",
+            weapons::SPEED_GROUPS[prev_manual].speed,
             g.speed,
             label,
-            tap
+            tap,
+            if was_auto_setting { "OFF (manual choice saved)" } else { "remains OFF" }
         );
         tray::notify(
             "CS2 Strafe · Held-speed group",
-            &format!("{} u/s: {}; full-speed baseline {} ms", g.speed, label, tap),
+            &format!(
+                "{} u/s: {}; full-speed baseline {} ms{}",
+                g.speed,
+                label,
+                tap,
+                if was_auto_setting {
+                    "; GSI auto-group turned OFF"
+                } else {
+                    ""
+                }
+            ),
             false,
         );
     }
@@ -1252,6 +1764,13 @@ fn adaptive_reference_ms_for_group(hold_ms: u64, group: usize) -> f64 {
 fn trigger_counter(opp: u8) -> bool {
     let (todo, hold_ms) = {
         let mut st = STATE.lock().unwrap();
+        // Re-check the full gate under STATE: a GSI death may arrive between the
+        // hook's release decision and this function. Death sets GSI_PAUSED before
+        // taking STATE to release keys, so either it wins here (no injection) or
+        // its release runs after this tap is recorded and retracts it safely.
+        if !ENABLED.load(Relaxed) || !gsi_gate_open() || !cs2_in_foreground() {
+            return false;
+        }
         // 与分组切换同锁读取，保证本次计算的 V、基准与所求刹停时长来自同一组。
         let group = active_group_index();
         // 先把速度估算推进到此刻（当前掩码已不含刚松开的物理键）
@@ -1291,11 +1810,18 @@ fn trigger_counter(opp: u8) -> bool {
     thread::spawn(move || {
         spin_until(deadline);
         let mut st = STATE.lock().unwrap();
+        // release_all_injected (exit) or a GSI auto-pause may have revoked this
+        // tap before its timer fired. Only release bits still owned by THIS tap;
+        // a stale timer must never lift a newer tap or a physical key.
+        let owned = todo & st.tap_held;
+        if owned == 0 {
+            return;
+        }
         // 抬起前把估算推进到此刻：这段时间里注入键一直是按下的，模型已计入反向加速
         advance_estimator(&mut st, Instant::now());
         for (i, key) in KEYS.iter().enumerate() {
             let bit = 1u8 << i;
-            if todo & bit != 0 {
+            if owned & bit != 0 {
                 // 若保持期间用户已亲手按住该键，按键所有权交给用户，不注入抬起
                 if st.phys_down & bit == 0 {
                     send_key(key.scan, true);
@@ -1309,7 +1835,9 @@ fn trigger_counter(opp: u8) -> bool {
 
 fn on_key_event(idx: usize, is_down: bool) {
     let bit = 1u8 << idx;
-    let in_game = cs2_in_foreground();
+    // Physical keys are still tracked while GSI-paused, but estimator/gating
+    // treats death exactly like non-gameplay input: discard momentum/history.
+    let in_game = cs2_in_foreground() && gsi_gate_open();
     let now = Instant::now();
 
     let mut st = STATE.lock().unwrap();
@@ -1394,7 +1922,7 @@ fn on_key_event(idx: usize, is_down: bool) {
 /// 先用旧的 mods 把估算推进到此刻，再更新 mods，之后的时间按新的速度上限积分。
 fn on_modifier_event(bit: u8, is_down: bool, is_up: bool) {
     let now = Instant::now();
-    let in_game = cs2_in_foreground();
+    let in_game = cs2_in_foreground() && gsi_gate_open();
     let mut st = STATE.lock().unwrap();
     if in_game {
         advance_estimator(&mut st, now);
@@ -1549,6 +2077,7 @@ fn main() {
         loop {
             thread::sleep(Duration::from_secs(1));
             refresh_cs2_pid();
+            gsi_watchdog();
             let present = CS2_PID.load(Relaxed) != 0;
             if present != last_present {
                 if present {
@@ -1570,6 +2099,13 @@ fn main() {
         logln!("{}", tr("[UI] Tray icon created: right-click to pause, toggle notifications/language, open or reload config, view logs or exit.", "[界面] 托盘图标已创建：右击菜单可暂停、开关系统通知与语言、打开/重新加载配置、查看日志或退出。"));
     } else if !no_tray {
         logln!("{}", tr("[Info] System tray unavailable; running without UI. Use the console argument to view logs.", "[提示] 系统托盘不可用，当前以无界面模式运行；可用 console 参数查看日志。"));
+    }
+
+    // Loopback-only GSI receiver. Failure to bind (for example another local
+    // program owns the port) never prevents the manual macro from starting.
+    match gsi::start() {
+        Ok(()) => logln!("[GSI] Loopback receiver ready at http://127.0.0.1:{}/ (enabled={}, auto_group={}, pause_on_death={}); install the bundled gamestate_integration_*.cfg in CS2 and restart the game to send snapshots.", gsi::PORT, GSI_FEATURE_ENABLED.load(Relaxed), GSI_AUTO_GROUP.load(Relaxed), GSI_PAUSE_ON_DEATH.load(Relaxed)),
+        Err(e) => logerr!("[GSI] Loopback receiver could not bind 127.0.0.1:{}: {e}; continuing with manual group and manual switch only.", gsi::PORT),
     }
 
     // 配置有问题时修正为默认值并提示，绝不让坏配置阻止启动。
@@ -1724,6 +2260,10 @@ mod tests {
     };
     use std::time::{Duration, Instant};
 
+    /// Serializes the few tests that intentionally exercise process-global runtime
+    /// atomics; pure model tests remain parallel.
+    static RUNTIME_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// 旧测试的基准上限：刀/C4/Healthshot 组。其他组用各自 V 的新测试在下方。
     const MAX_SPEED: f64 = 250.0;
 
@@ -1780,6 +2320,7 @@ mod tests {
 
     #[test]
     fn runtime_presets_only_change_active_groups_tap_and_default_is_ak_balanced() {
+        let _serial = RUNTIME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use std::sync::atomic::Ordering::Relaxed;
         let original = super::active_group_index();
         assert_eq!(original, crate::weapons::DEFAULT_ACTIVE_GROUP);
@@ -1791,6 +2332,9 @@ mod tests {
         // group 7/14 atomics used by the other adaptive test running in parallel.
         let saved0 = super::GROUP_TAP_MS[0].load(Relaxed);
         let saved1 = super::GROUP_TAP_MS[1].load(Relaxed);
+        // active_speed in the snapshot is the saved manual fallback, not a live
+        // GSI-selected effective group.
+        let saved_manual = super::MANUAL_GROUP.swap(0, Relaxed);
         super::ACTIVE_GROUP.store(0, Relaxed);
         super::GROUP_TAP_MS[0].store(125, Relaxed);
         super::apply_tap_preset(0); // Steady
@@ -1809,10 +2353,12 @@ mod tests {
         );
         super::GROUP_TAP_MS[0].store(saved0, Relaxed);
         super::ACTIVE_GROUP.store(original, Relaxed);
+        super::MANUAL_GROUP.store(saved_manual, Relaxed);
     }
 
     #[test]
     fn runtime_language_and_notification_switches_update_snapshot_and_labels() {
+        let _serial = RUNTIME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use super::{set_language, set_notifications, Lang, NOTIFICATIONS};
         use crate::{i18n, weapons};
         let old_lang = i18n::current();
@@ -1838,6 +2384,199 @@ mod tests {
         set_notifications(old_notify);
         set_language(old_lang);
         assert_eq!(NOTIFICATIONS.load(super::Relaxed), old_notify);
+    }
+
+    #[test]
+    fn gsi_only_trusts_local_alive_view_and_never_overwrites_manual_choice_or_pause() {
+        use super::*;
+        let _serial = RUNTIME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Save process-global runtime state so this test is a good citizen.
+        let saved = (
+            ENABLED.load(Relaxed),
+            ACTIVE_GROUP.load(Relaxed),
+            MANUAL_GROUP.load(Relaxed),
+            GSI_FEATURE_ENABLED.load(Relaxed),
+            GSI_AUTO_GROUP.load(Relaxed),
+            GSI_PAUSE_ON_DEATH.load(Relaxed),
+            GSI_PAUSED.load(Relaxed),
+            GSI_AUTO_ACTIVE.load(Relaxed),
+            GSI_ONLINE.load(Relaxed),
+            GSI_PRESENCE.load(Relaxed),
+        );
+        let saved_weapon = GSI_LAST_WEAPON
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default();
+        let snapshot_state = || {
+            let st = STATE.lock().unwrap();
+            (
+                st.held_since,
+                st.phys_down,
+                st.tap_held,
+                st.last_release,
+                st.released_combo,
+                st.vx,
+                st.vy,
+                st.last_est,
+                st.mods,
+            )
+        };
+        let saved_state = snapshot_state();
+
+        ENABLED.store(true, Relaxed);
+        GSI_FEATURE_ENABLED.store(true, Relaxed);
+        GSI_AUTO_GROUP.store(true, Relaxed);
+        GSI_PAUSE_ON_DEATH.store(true, Relaxed);
+        GSI_PAUSED.store(false, Relaxed);
+        GSI_AUTO_ACTIVE.store(false, Relaxed);
+        GSI_ONLINE.store(false, Relaxed);
+        GSI_PRESENCE.store(0, Relaxed);
+        MANUAL_GROUP.store(7, Relaxed);
+        ACTIVE_GROUP.store(7, Relaxed);
+        // Live movement, a partial-release combo and a physical W held down.
+        {
+            let mut st = STATE.lock().unwrap();
+            let now = Instant::now();
+            st.phys_down = 1; // W
+            st.tap_held = 0;
+            st.mods = 0;
+            st.held_since = [Some(now), None, None, None];
+            st.last_release = Some(now);
+            st.released_combo = 1;
+            st.vx = 100.0;
+            st.vy = 100.0;
+            st.last_est = Some(now);
+        }
+        let obs = |presence, weapon: Option<&str>| gsi::Observation {
+            presence,
+            weapon: weapon.map(str::to_string),
+        };
+
+        // Explicit local first person: AK -> 215, then M4A4 (weapon_m4a1) -> 225.
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_ak47")));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+        assert!(GSI_AUTO_ACTIVE.load(Relaxed) && GSI_ONLINE.load(Relaxed));
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_m4a1")));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 5);
+        assert_eq!(weapons::SPEED_GROUPS[ACTIVE_GROUP.load(Relaxed)].speed, 225);
+        assert_eq!(
+            MANUAL_GROUP.load(Relaxed),
+            7,
+            "auto selection must not overwrite saved manual fallback"
+        );
+        let cfg_snapshot = current_config();
+        assert_eq!(cfg_snapshot.active_speed, 215);
+        assert!(
+            cfg_snapshot.gsi_auto_group
+                && cfg_snapshot.gsi_enabled
+                && cfg_snapshot.gsi_pause_on_death
+        );
+
+        // Dead local player: even with a positive-health spectated target carrying
+        // an AWP, snapshot presence is Dead and its weapon must not select AWP group.
+        on_gsi_observation(obs(gsi::Presence::Dead, Some("weapon_awp")));
+        assert!(GSI_PAUSED.load(Relaxed));
+        assert!(
+            !GSI_AUTO_ACTIVE.load(Relaxed),
+            "no auto control while spectating"
+        );
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+        assert_eq!(MANUAL_GROUP.load(Relaxed), 7);
+        assert!(
+            GSI_LAST_WEAPON.lock().unwrap().is_empty(),
+            "spectated weapon not retained as local weapon"
+        );
+        {
+            let st = STATE.lock().unwrap();
+            assert_eq!((st.vx, st.vy), (0.0, 0.0));
+            assert_eq!(st.released_combo, 0);
+            assert_eq!(st.held_since[0], None);
+            assert_eq!(st.phys_down, 1, "physical tracking survives GSI pause");
+            assert_eq!(st.tap_held, 0);
+        }
+        assert!(
+            !trigger_counter(2),
+            "trigger must refuse while the local-player death gate is closed"
+        );
+        // Reloading/resetting while the fresh snapshot still says local dead must
+        // preserve the death gate instead of briefly reopening injection.
+        let live_cfg = current_config();
+        apply_config(&live_cfg);
+        assert!(GSI_PAUSED.load(Relaxed) && GSI_ONLINE.load(Relaxed));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+        // Repeated packets (e.g. target's health>0) cannot reopen or invent a weapon.
+        on_gsi_observation(obs(gsi::Presence::Dead, Some("weapon_m4a1")));
+        assert!(GSI_PAUSED.load(Relaxed));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+
+        // User manually paused before respawn. GSI auto-group follows the local
+        // respawn weapon, but ENABLED stays false: resurrection never overrides it.
+        ENABLED.store(false, Relaxed);
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_awp")));
+        assert!(!GSI_PAUSED.load(Relaxed));
+        assert!(!ENABLED.load(Relaxed));
+        assert!(GSI_AUTO_ACTIVE.load(Relaxed));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 9);
+        assert_eq!(MANUAL_GROUP.load(Relaxed), 7);
+        ENABLED.store(true, Relaxed);
+
+        // A live packet with no current weapon falls back to the saved manual group.
+        on_gsi_observation(obs(gsi::Presence::Alive, None));
+        assert!(!GSI_AUTO_ACTIVE.load(Relaxed));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+
+        // Unknown future weapon name: never guess, use manual fallback.
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_awp")));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 9);
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_future_unknown")));
+        assert!(!GSI_AUTO_ACTIVE.load(Relaxed));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+
+        // Explicit manual tray selection is an override: disables auto setting,
+        // saves the clicked group as manual fallback, and later live packets obey it.
+        select_speed_group(3);
+        assert!(!GSI_AUTO_GROUP.load(Relaxed));
+        assert!(!GSI_AUTO_ACTIVE.load(Relaxed));
+        assert_eq!(MANUAL_GROUP.load(Relaxed), 3);
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 3);
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_ak47")));
+        assert_eq!(
+            ACTIVE_GROUP.load(Relaxed),
+            3,
+            "auto-group OFF must stay manual"
+        );
+        assert_eq!(current_config().active_speed, 235);
+        // Menu/inactive clears GSI gate but still never changes the manual choice.
+        on_gsi_observation(obs(gsi::Presence::Inactive, None));
+        assert!(!GSI_PAUSED.load(Relaxed) && !GSI_AUTO_ACTIVE.load(Relaxed));
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 3);
+
+        // Restore globals and STATE for other tests.
+        {
+            let mut st = STATE.lock().unwrap();
+            st.held_since = saved_state.0;
+            st.phys_down = saved_state.1;
+            st.tap_held = saved_state.2;
+            st.last_release = saved_state.3;
+            st.released_combo = saved_state.4;
+            st.vx = saved_state.5;
+            st.vy = saved_state.6;
+            st.last_est = saved_state.7;
+            st.mods = saved_state.8;
+        }
+        if let Ok(mut s) = GSI_LAST_WEAPON.lock() {
+            *s = saved_weapon;
+        }
+        ENABLED.store(saved.0, Relaxed);
+        ACTIVE_GROUP.store(saved.1, Relaxed);
+        MANUAL_GROUP.store(saved.2, Relaxed);
+        GSI_FEATURE_ENABLED.store(saved.3, Relaxed);
+        GSI_AUTO_GROUP.store(saved.4, Relaxed);
+        GSI_PAUSE_ON_DEATH.store(saved.5, Relaxed);
+        GSI_PAUSED.store(saved.6, Relaxed);
+        GSI_AUTO_ACTIVE.store(saved.7, Relaxed);
+        GSI_ONLINE.store(saved.8, Relaxed);
+        GSI_PRESENCE.store(saved.9, Relaxed);
     }
 
     const W: u8 = 1 << 0;

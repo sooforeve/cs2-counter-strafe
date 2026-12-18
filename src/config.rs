@@ -28,6 +28,12 @@ pub struct Config {
     pub notifications: bool,
     /// Interface language: English by default, Chinese selectable at runtime.
     pub language: Lang,
+    /// Use loopback CS2 GSI telemetry when the user installed the game-side cfg.
+    pub gsi_enabled: bool,
+    /// Let GSI's equipped weapon select the runtime held-speed group.
+    pub gsi_auto_group: bool,
+    /// Pause injection while the local player is dead or spectating somebody else.
+    pub gsi_pause_on_death: bool,
 }
 
 impl Default for Config {
@@ -42,6 +48,9 @@ impl Default for Config {
             hotkey_toggle: DEFAULT_TOGGLE_VK,
             notifications: true,
             language: Lang::En,
+            gsi_enabled: true,
+            gsi_auto_group: true,
+            gsi_pause_on_death: true,
         }
     }
 }
@@ -296,7 +305,7 @@ impl Config {
         s.push_str(&format!("enabled = {}\r\n", self.enabled));
         bi!("; Timing is always calculated automatically. Fixed duration / turning automatic calculation off is not available.", "; 时长始终按估速自动计算，不提供固定时长或关闭自动计算的选项。");
         bi!("; Held-speed group (u/s): choose in the tray the group matching your held weapon/item/scope or charge state; same-speed states share one group.", "; 当前手持速度分组（u/s）：在托盘选择与手中武器/道具/开镜或蓄力状态相同的一组，同速对象共用一组。");
-        bi!("; Fresh installs and Reset config use 215 (AK-47 group) with the Balanced preset; this is a manual selection, not in-game detection.", "; 首次运行和重置配置默认使用 215（AK-47 档）的均衡预设；分组由用户选择，不读取游戏内状态。");
+        bi!("; This value is the saved manual/fallback group. Fresh installs and Reset config use 215 (AK-47 group) with the Balanced preset. With GSI auto-group enabled, live packets may temporarily select another group without overwriting this fallback.", "; 此值是保存的手动/回退分组。首次运行和重置配置默认使用 215（AK-47 档）的均衡预设。开启 GSI 自动选组后，实时报文可临时切换到其他组，但不会覆盖此回退值。");
         s.push_str(&format!("active_speed = {}\r\n", self.active_speed));
         bi!("; Per-group full-speed model baselines in ms (10-300). They are changed ONLY by selecting a group's Steady / Balanced / Agile preset; there is no manual tap tuning or hotkey. Actual tap still scales with estimated speed, walking and crouching.", "; 各组独立的满速基准毫秒（10-300）。只能为当前组选择 稳健 / 均衡 / 灵敏 预设；已移除手动调节与调 tap 热键。实际时长仍随估速、静步和下蹲自动缩放。");
         bi!("; Older/custom numeric values are still read for compatibility; Reset config restores every group to its formula-derived Balanced default.", "; 旧版或手改的数值仍为兼容而读取；重置配置会把所有组恢复为公式推导的均衡默认值。");
@@ -319,6 +328,16 @@ impl Config {
         s.push_str(&format!("log_to_file = {}\r\n", self.log_to_file));
         bi!("; true = show tray / system notification balloons; false = silent, while errors are still written to the log.", "; true = 显示托盘/系统通知提示气泡；false = 不弹通知，错误仍写入日志。");
         s.push_str(&format!("notifications = {}\r\n", self.notifications));
+        bi!("; Game State Integration (GSI): CS2 POSTs snapshots to http://127.0.0.1:36521/ only after you copy the bundled gamestate_integration_*.cfg into the game cfg folder and restart CS2. Loopback only; the macro never reads game memory or sends game input through GSI.", "; 游戏状态集成（GSI）：只有把随包提供的 gamestate_integration_*.cfg 复制到游戏 cfg 目录并重启 CS2 后，游戏才会向 http://127.0.0.1:36521/ 发送状态快照。仅本机回环；宏不读取游戏内存，也不通过 GSI 注入游戏输入。");
+        bi!("; gsi_enabled = use GSI telemetry for auto group/death gate (true/false). Without packets the macro safely keeps using the manual fallback.", "; gsi_enabled = 是否使用 GSI 状态进行自动选组/死亡门控（true/false）。没有报文时安全回退到手动分组。");
+        s.push_str(&format!("gsi_enabled = {}\r\n", self.gsi_enabled));
+        bi!("; gsi_auto_group = follow the GSI held weapon group while explicitly alive and in first person. Scope/charge state (scoped AWP/G3SG1/SCAR-20/AUG/SG 553, R8 charge) is not in GSI: those states still need manual selection. Choosing a manual group in the tray turns this off and saves that choice.", "; gsi_auto_group = 明确本人存活且第一人称时，按 GSI 手持武器自动选组。GSI 不提供开镜/蓄力状态（AWP/G3SG1/SCAR-20/AUG/SG 553 开镜、R8 蓄力），这些状态仍需手动选组。在托盘手动选组会关闭本项并保存手动选择。");
+        s.push_str(&format!("gsi_auto_group = {}\r\n", self.gsi_auto_group));
+        bi!("; gsi_pause_on_death = release injected keys and pause while the LOCAL player is dead or spectating; resume on respawn. A spectated target having health > 0 does not count as local survival. Manual pause still takes precedence.", "; gsi_pause_on_death = 本地玩家死亡或观战期间释放已注入按键并暂停急停，复活后恢复。被观战者 health > 0 不算本人存活。手动暂停仍优先，不会被复活覆盖。");
+        s.push_str(&format!(
+            "gsi_pause_on_death = {}\r\n\r\n",
+            self.gsi_pause_on_death
+        ));
         bi!("; Interface language: en = English (default), zh = Simplified Chinese. Tray changes apply immediately and rewrite only values; comments stay bilingual.", "; 界面语言：en = English（默认），zh = 简体中文。托盘切换立即生效，重写时仅改设置值；本说明始终保持双语。");
         s.push_str(&format!("language = {}\r\n\r\n", self.language.code()));
         bi!("; Only ONE hotkey remains: enable / pause the macro. PgUp/PgDn and increase/decrease actions were removed.", "; 只保留一个快捷键：启用/暂停宏。PgUp/PgDn 及增减 tap 的动作已移除。");
@@ -420,6 +439,25 @@ impl Config {
                     },
                     &mut warnings,
                 ),
+            }
+        }
+        for (key, default, target) in [
+            ("gsi_enabled", true, &mut cfg.gsi_enabled),
+            ("gsi_auto_group", true, &mut cfg.gsi_auto_group),
+            ("gsi_pause_on_death", true, &mut cfg.gsi_pause_on_death),
+        ] {
+            if let Some(v) = map.remove(key) {
+                match parse_bool(&v) {
+                    Some(b) => *target = b,
+                    None => bad(
+                        if zh {
+                            format!("{key}={v} 无效，使用默认 {default}")
+                        } else {
+                            format!("{key}={v} is invalid; using default {default}")
+                        },
+                        &mut warnings,
+                    ),
+                }
             }
         }
         if let Some(v) = map.remove("language") {
@@ -670,7 +708,18 @@ mod tests {
         assert_eq!(cfg.tap_ms, weapons::DEFAULT_TAPS);
         assert_eq!(cfg.hotkey_toggle, DEFAULT_TOGGLE_VK);
         assert!(cfg.notifications && cfg.language == Lang::En);
+        assert!(cfg.gsi_enabled && cfg.gsi_auto_group && cfg.gsi_pause_on_death);
         let text = cfg.to_ini();
+        assert!(
+            text.contains("gsi_enabled = true")
+                && text.contains("gsi_auto_group = true")
+                && text.contains("gsi_pause_on_death = true")
+        );
+        assert!(
+            text.contains("仅本机回环")
+                && text.contains("Loopback only")
+                && text.contains("spectated target having health > 0")
+        );
         assert!(text.contains("active_speed = 215"));
         assert!(text.contains("tap_215 = 123"));
         assert!(text.contains("tap_250 = 125"));
@@ -703,6 +752,9 @@ mod tests {
         let zh = Config {
             language: Lang::Zh,
             notifications: false,
+            gsi_enabled: false,
+            gsi_auto_group: false,
+            gsi_pause_on_death: false,
             ..Config::default()
         };
         let en_text = Config::default().to_ini();
@@ -734,6 +786,29 @@ mod tests {
         let (back, w) = Config::parse_auto(&zh_text);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(back, zh);
+        assert!(
+            zh_text.contains("gsi_enabled = false")
+                && zh_text.contains("gsi_pause_on_death = false")
+        );
+    }
+
+    #[test]
+    fn gsi_keys_accept_aliases_reject_junk_and_older_files_keep_enabled_defaults() {
+        let old =
+            "enabled = true\nactive_speed = 200\ntap_200 = 122\nfire_only = true\nlanguage = en\n";
+        let (back, w) = Config::parse(old);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(back.gsi_enabled && back.gsi_auto_group && back.gsi_pause_on_death);
+        let (c, w) =
+            Config::parse("gsi_enabled = 0\ngsi_auto_group = off\ngsi_pause_on_death = no\n");
+        assert!(w.is_empty());
+        assert!(!c.gsi_enabled && !c.gsi_auto_group && !c.gsi_pause_on_death);
+        let (c, w) = Config::parse_auto(
+            "language = en\ngsi_enabled = maybe\ngsi_auto_group = \ngsi_pause_on_death = 2\n",
+        );
+        assert_eq!(w.len(), 3, "{w:?}");
+        assert!(c.gsi_enabled && c.gsi_auto_group && c.gsi_pause_on_death);
+        assert!(w[0].contains("using default true"));
     }
 
     #[test]
