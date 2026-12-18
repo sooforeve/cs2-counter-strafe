@@ -40,11 +40,30 @@ jobs:
           remote="https://gitee.com/${GITEE_USERNAME}/${GITEE_REPO}.git"
           local_sha=$(git rev-parse HEAD)
           echo "Mirroring $local_sha to $GITEE_USERNAME/$GITEE_REPO"
-          git -c http.https://gitee.com/.extraheader="Authorization: Basic $auth" push "$remote" "HEAD:refs/heads/main" --tags
+          git -c http.https://gitee.com/.extraheader="Authorization: Basic $auth" push "$remote" "HEAD:refs/heads/main"
           remote_sha=$(git ls-remote "$remote" refs/heads/main | cut -f1)
           if [ "$remote_sha" != "$local_sha" ]; then
             echo "::error::Gitee main is $remote_sha after push; expected $local_sha"
             exit 1
           fi
           echo "Verified Gitee main at $remote_sha"
+          # A main push and its version tag can start two mirror jobs together.
+          # Push tags one by one and treat "already exists with the same tag
+          # object" as success; plain --tags rejects such an idempotent replay.
+          for tag in $(git tag -l 'v*'); do
+            local_tag=$(git rev-parse "refs/tags/$tag")
+            remote_tag=$(git ls-remote "$remote" "refs/tags/$tag" | cut -f1)
+            if [ "$remote_tag" = "$local_tag" ]; then
+              echo "Gitee already has $tag at $remote_tag"
+              continue
+            fi
+            if ! git -c http.https://gitee.com/.extraheader="Authorization: Basic $auth" push "$remote" "refs/tags/$tag:refs/tags/$tag"; then
+              remote_tag=$(git ls-remote "$remote" "refs/tags/$tag" | cut -f1)
+              if [ "$remote_tag" != "$local_tag" ]; then
+                echo "::error::Gitee $tag is $remote_tag after push; expected $local_tag"
+                exit 1
+              fi
+            fi
+            echo "Verified Gitee $tag at $local_tag"
+          done
           git ls-remote --tags "$remote"
