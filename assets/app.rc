@@ -1,0 +1,32 @@
+// Application icon: lowest numeric icon ID is what Explorer / taskbar uses for the exe.
+1 ICON "icon.ico"
+// Resource ID 2 is the gray tray icon used while the macro is paused.
+2 ICON "icon_paused.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,5,1,0
+PRODUCTVERSION 0,5,1,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Local"
+            VALUE "FileDescription", "CS2 Counter-Strafe Macro"
+            VALUE "FileVersion", "0.5.1.0"
+            VALUE "InternalName", "cs2-counter-strafe"
+            VALUE "OriginalFilename", "cs2-counter-strafe.exe"
+            VALUE "ProductName", "CS2 Counter-Strafe"
+            VALUE "ProductVersion", "0.5.1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

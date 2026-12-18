@@ -1,0 +1,6 @@
+/target/
+/dist/
+*.log
+*.log.old
+/*.ini
+!/config.example.ini

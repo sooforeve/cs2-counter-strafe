@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-msvc]
+# 把 C 运行时静态链接进 exe：目标机器无需安装 VC++ Redistributable
+rustflags = ["-C", "target-feature=+crt-static"]
