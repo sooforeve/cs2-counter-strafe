@@ -17,6 +17,10 @@ v0.7.0 于 2026-12-19 正式发布。版本资源为 0.7.0.0；已发布的 v0.6
 - 最终无余量本地 release 构建：**625,152 字节**，文件/产品版本 **0.7.0.0**，SHA-256 `eb66351bb9996efac089c1a337a1f0e3ac09fed7daaf1df0b921816192780200`；`assets/app.rc` 与 `assets/app.res` 同步，版本 0.7.0.0。构建时 `target\release\cs2-counter-strafe.exe` 正被先前启动的进程占用，因此该无余量产物单独输出到 `target\session\cs2-strafe-build-v070-nomargin\release\cs2-counter-strafe.exe`，未停止用户进程。
 - 配置样例同步为 **8,786 字节**，包含 `autofire_enabled = false` 与更新后的“标称开火周期、不另加余量”双语说明。更早的带余量构建曾在 `target\session\cs2-strafe-smoke-v070` 以 `--console --no-tray` 隔离启动 3 秒，日志确认 `[Autofire] Mouse hook and pulse worker ready (off by default; enable in tray).`；最终无余量构建完成了编译与全部单元测试；由于已有的旧构建实例正在运行，没有再启动第二个实例。
 
+### 正式发布产物（2026-12-19）
+- 标签 [v0.7.0](https://github.com/sooforeve/cs2-counter-strafe/releases/tag/v0.7.0) 与 [Gitee v0.7.0](https://gitee.com/soforeve/cs2-counter-strafe/releases/tag/v0.7.0) 均已发布；GitHub Actions `Windows CI and release package` 的标签运行及 `Sync GitHub to Gitee` 均成功。Gitee release id **1477485**，GitHub 与 Gitee 的 `main`、`v0.7.0` 均指向发布提交 `d7f46ad964ca6aa744f6a05fa09cf2d65dab5918`。
+- 两个平台正式包 `cs2-counter-strafe-v0.7.0-win-x64.zip` 均已下载核对：**479,534 字节**，SHA-256 `7f504aab5e24059ab59360be1673887d80e3141eba6ff8756d2ff688566343f0`，与随包 `SHA256SUMS.txt` 一致。GitHub Actions `windows-latest` 构建的包内 exe 为 **778,240 字节**、文件/产品版本 **0.7.0.0**，SHA-256 `6097f7d37c577052f5ea143333cb84e731042f01ea77137aac868f8dc5c73b3d`；这是正式分发产物，与上方本地 MSVC 工具链构建不逐字节相同。包内配置样例为更新后的 8,786 字节，包含新键与双语说明。
+
 ### 未验证 / 边界
 - 本机没有进行真实 CS2 对局、真人按住鼠标的端到端注入验证；自动化覆盖的是表、配置、GSI 缓存与编译期 ABI，未自动发送鼠标点击。是否能在具体 CS2 Raw Input/窗口模式下按预期形成独立触发边沿，须在离线实战环境用白名单手枪与泵动霰弹枪逐个测试。
 - 名称白名单不区分 Glock 的连发模式，也不感知购买菜单内是否仍处于 playing；已加系统光标可见时放行作为保护，但若具体显示模式/覆盖层不显示系统光标，购买界面的左键仍可能被当成开火，应先用离线环境验证。
