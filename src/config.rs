@@ -21,6 +21,9 @@ pub struct Config {
     pub tap_ms: [u64; weapons::SPEED_GROUP_COUNT],
     pub min_hold_ms: u64,
     pub fire_only: bool,
+    /// Tray > hold-click semi-automatic weapons. Off by default; only the
+    /// explicit GSI weapon whitelist is intercepted, never every mouse click.
+    pub autofire_enabled: bool,
     pub log_to_file: bool,
     /// 唯一的快捷键：启用/暂停。PgUp/PgDn 增减力度已移除。
     pub hotkey_toggle: u32,
@@ -42,6 +45,7 @@ impl Default for Config {
             tap_ms: weapons::DEFAULT_TAPS,
             min_hold_ms: 20,
             fire_only: false,
+            autofire_enabled: false,
             log_to_file: false,
             hotkey_toggle: DEFAULT_TOGGLE_VK,
             notifications: true,
@@ -320,6 +324,8 @@ impl Config {
         s.push_str(&format!("min_hold_ms = {}\r\n", self.min_hold_ms));
         bi!("; true = respond to a release only while the left mouse button (fire) is held; false = always.", "; true = 仅在按住鼠标左键（开火）期间响应松键；false = 始终响应。");
         s.push_str(&format!("fire_only = {}\r\n", self.fire_only));
+        bi!("; true = hold-click semi-automatic weapons: while CS2 is the real foreground window, you are alive and the equipped GSI weapon is on the semi-auto whitelist (Glock, P2000, USP-S, Dual Berettas, P250, Five-SeveN, Tec-9, Desert Eagle, Nova, Sawed-Off, MAG-7), holding the physical left button emits repeated clicks at that weapon's nominal fire cycle. R8, CZ75-Auto, XM1014, Zeus, automatic weapons and unknown/offline weapons pass through normally. The macro enable switch and death/spectator pause still gate output. Off by default.", "; true = 半自动武器按住连发：仅当 CS2 真实位于前台、本人存活且 GSI 当前武器在明确白名单内（Glock、P2000、USP-S、双持贝瑞塔、P250、Five-SeveN、Tec-9、沙漠之鹰、Nova、Sawed-Off、MAG-7）时，按住物理左键会按该武器的标称开火周期自动重复点击。R8、CZ75-Auto、XM1014、Zeus、全自动武器及未知/离线武器保持原始输入。总开关与死亡/观战暂停仍然有效。默认关闭。");
+        s.push_str(&format!("autofire_enabled = {}\r\n", self.autofire_enabled));
         bi!("; true = also write runtime messages to cs2-counter-strafe.log beside this file; the log stays local.", "; true = 同时把运行日志写入本文件旁的 cs2-counter-strafe.log；日志只保存在本地，不联网。");
         s.push_str(&format!("log_to_file = {}\r\n", self.log_to_file));
         bi!("; true = show tray / system notification balloons; false = silent, while errors are still written to the log.", "; true = 显示托盘/系统通知提示气泡；false = 不弹通知，错误仍写入日志。");
@@ -598,6 +604,19 @@ impl Config {
                 ),
             }
         }
+        if let Some(v) = map.remove("autofire_enabled") {
+            match parse_bool(&v) {
+                Some(b) => cfg.autofire_enabled = b,
+                None => bad(
+                    if zh {
+                        format!("autofire_enabled={v} 无效，使用默认 false")
+                    } else {
+                        format!("autofire_enabled={v} is invalid; using default false")
+                    },
+                    &mut warnings,
+                ),
+            }
+        }
         if let Some(v) = map.remove("log_to_file") {
             match parse_bool(&v) {
                 Some(b) => cfg.log_to_file = b,
@@ -699,6 +718,7 @@ mod tests {
         assert_eq!(cfg.hotkey_toggle, DEFAULT_TOGGLE_VK);
         assert!(cfg.notifications && cfg.language == Lang::En);
         assert!(cfg.gsi_auto_group);
+        assert!(!cfg.autofire_enabled);
         let text = cfg.to_ini();
         assert!(
             text.contains("仅本机回环")
@@ -712,6 +732,7 @@ mod tests {
                 && text.contains("自动检测并切换")
         );
         assert!(text.contains("\ngsi_auto_group = true"));
+        assert!(text.contains("\nautofire_enabled = false"));
         for removed in ["\ngsi_enabled =", "\ngsi_pause_on_death ="] {
             assert!(
                 !text.contains(removed),
@@ -827,7 +848,7 @@ mod tests {
 
     #[test]
     fn custom_values_and_toggle_roundtrip_and_removed_tuning_is_ignored() {
-        let text = "enabled = false\nactive_speed = 100\ntap_215 = 140\ntap_100 = 90\ntap_step_ms = 10\nmin_hold_ms = 35\nfire_only = true\nhotkey_scope = global\nlog_to_file = true\nhotkey_toggle = F8\nhotkey_increase = NumpadAdd\nhotkey_decrease = insert\nlanguage = en\n";
+        let text = "enabled = false\nactive_speed = 100\ntap_215 = 140\ntap_100 = 90\ntap_step_ms = 10\nmin_hold_ms = 35\nfire_only = true\nautofire_enabled = on\nhotkey_scope = global\nlog_to_file = true\nhotkey_toggle = F8\nhotkey_increase = NumpadAdd\nhotkey_decrease = insert\nlanguage = en\n";
         let (c, w) = Config::parse(text);
         assert!(w.is_empty(), "old tuning keys must migrate silently: {w:?}");
         assert!(!c.enabled && c.active_speed == 100);
@@ -835,7 +856,7 @@ mod tests {
         assert_eq!(c.tap_ms[weapons::group_for_speed(100).unwrap()], 90);
         assert_eq!(c.tap_ms[weapons::group_for_speed(250).unwrap()], 125);
         assert_eq!(c.min_hold_ms, 35);
-        assert!(c.fire_only && c.log_to_file);
+        assert!(c.fire_only && c.autofire_enabled && c.log_to_file);
         assert_eq!(c.hotkey_toggle, 0x77);
         let canonical = c.to_ini();
         assert!(!canonical.contains("hotkey_increase ="));

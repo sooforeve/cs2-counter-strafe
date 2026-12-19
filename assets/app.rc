@@ -4,8 +4,8 @@
 2 ICON "icon_paused.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,6,1,0
-PRODUCTVERSION 0,6,1,0
+FILEVERSION 0,7,0,0
+PRODUCTVERSION 0,7,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -18,11 +18,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Local"
             VALUE "FileDescription", "CS2 Counter-Strafe Macro"
-            VALUE "FileVersion", "0.6.1.0"
+            VALUE "FileVersion", "0.7.0.0"
             VALUE "InternalName", "cs2-counter-strafe"
             VALUE "OriginalFilename", "cs2-counter-strafe.exe"
             VALUE "ProductName", "CS2 Counter-Strafe"
-            VALUE "ProductVersion", "0.6.1.0"
+            VALUE "ProductVersion", "0.7.0.0"
         END
     END
     BLOCK "VarFileInfo"

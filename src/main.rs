@@ -47,7 +47,7 @@ use std::ptr;
 use std::sync::atomic::{
     AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed,
 };
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -103,6 +103,7 @@ type LPARAM = isize;
 type LRESULT = isize;
 
 const WH_KEYBOARD_LL: i32 = 13;
+const WH_MOUSE_LL: i32 = 14;
 const HC_ACTION: i32 = 0;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_KEYUP: u32 = 0x0101;
@@ -112,9 +113,21 @@ const WM_SYSKEYUP: u32 = 0x0105;
 const LLKHF_INJECTED: u32 = 0x10;
 const LLKHF_LOWER_IL_INJECTED: u32 = 0x02;
 
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const LLMHF_INJECTED: u32 = 0x01;
+const LLMHF_LOWER_IL_INJECTED: u32 = 0x02;
+
+const INPUT_MOUSE: u32 = 0;
 const INPUT_KEYBOARD: u32 = 1;
 const KEYEVENTF_KEYUP: u32 = 0x0002;
 const KEYEVENTF_SCANCODE: u32 = 0x0008;
+const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
+const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
+const CURSOR_SHOWING: u32 = 0x0000_0001;
+/// Long enough to span at least one game frame, short enough never to reach the
+/// next semi-auto trigger in our whitelist.
+const AUTOFIRE_PULSE_MS: u64 = 15;
 
 const VK_LBUTTON: i32 = 0x01; // 鼠标左键（仅开火触发模式用）
 const VK_LSHIFT: u32 = 0xA0; // 左 Shift：静步（+walk）
@@ -165,9 +178,26 @@ struct KbdLlHookStruct {
 }
 
 #[repr(C)]
+struct MsllHookStruct {
+    pt: Point,
+    mouse_data: u32,
+    flags: u32,
+    time: u32,
+    dw_extra_info: usize,
+}
+
+#[repr(C)]
 struct Point {
     x: i32,
     y: i32,
+}
+
+#[repr(C)]
+struct CursorInfo {
+    cb_size: u32,
+    flags: u32,
+    h_cursor: *mut c_void,
+    pt_screen_pos: Point,
 }
 
 #[repr(C)]
@@ -220,6 +250,7 @@ struct Input {
 const _: () = {
     assert!(std::mem::size_of::<Input>() == 40);
     assert!(std::mem::size_of::<KbdLlHookStruct>() == 24);
+    assert!(std::mem::size_of::<MsllHookStruct>() == 32);
 };
 
 #[link(name = "user32")]
@@ -237,6 +268,7 @@ extern "system" {
     fn GetForegroundWindow() -> HWND;
     fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32;
     fn GetAsyncKeyState(vk: i32) -> i16;
+    fn GetCursorInfo(info: *mut CursorInfo) -> i32;
     fn DispatchMessageW(msg: *const Msg) -> LRESULT;
     fn MessageBoxW(hwnd: HWND, text: *const u16, caption: *const u16, flags: u32) -> i32;
 }
@@ -410,12 +442,43 @@ static GSI_ONLINE: AtomicBool = AtomicBool::new(false);
 /// 0 = inactive/unknown, 1 = local playing with health>0, 2 = local dead/spectating.
 static GSI_PRESENCE: AtomicU8 = AtomicU8::new(0);
 static GSI_LAST_WEAPON: Mutex<String> = Mutex::new(String::new());
+/// Guarded trigger-to-trigger period for the currently held, explicitly alive
+/// local weapon; 0 means no recognised semi-auto autofire cadence.
+static GSI_AUTOFIRE_INTERVAL_MS: AtomicU64 = AtomicU64::new(0);
 /// 每个同速组独立的满速基准毫秒；相同速度的武器/道具共用一个原子。
 static GROUP_TAP_MS: [AtomicU64; weapons::SPEED_GROUP_COUNT] =
     [const { AtomicU64::new(DEFAULT_TAP_MS) }; weapons::SPEED_GROUP_COUNT];
 static MIN_HOLD_MS: AtomicU64 = AtomicU64::new(DEFAULT_MIN_HOLD_MS);
 /// true=只在按住鼠标左键时响应，默认 false（保持原有行为）。
 static FIRE_ONLY: AtomicBool = AtomicBool::new(false);
+/// Tray/config switch for hold-click on the explicit semi-auto whitelist.
+static AUTOFIRE_ENABLED: AtomicBool = AtomicBool::new(false);
+/// Set only after both WH_MOUSE_LL and its pulse worker are ready.
+static AUTOFIRE_HOOK_READY: AtomicBool = AtomicBool::new(false);
+static AUTOFIRE_SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy)]
+struct AutofireState {
+    /// The physical left-down was swallowed; the software owns left output
+    /// until the matching physical left-up. This stays true even after abort.
+    owned: bool,
+    /// This hold may still emit pulses. Cleared by release, pause, death,
+    /// weapon change, foreground loss or config reload and never re-armed
+    /// until a fresh physical left-down.
+    engaged: bool,
+    injected_down: bool,
+    release_at: Option<Instant>,
+    next_press: Option<Instant>,
+}
+
+static AUTOFIRE_STATE: Mutex<AutofireState> = Mutex::new(AutofireState {
+    owned: false,
+    engaged: false,
+    injected_down: false,
+    release_at: None,
+    next_press: None,
+});
+static AUTOFIRE_WAKE: Condvar = Condvar::new();
 /// true=显示托盘/系统通知气泡；false=静默（日志仍照常记录）。默认开启。
 static NOTIFICATIONS: AtomicBool = AtomicBool::new(true);
 /// 唯一可配置快捷键：启用/暂停的虚拟键码与按下去重状态。
@@ -444,6 +507,7 @@ fn current_config() -> config::Config {
         tap_ms: std::array::from_fn(|i| GROUP_TAP_MS[i].load(Relaxed)),
         min_hold_ms: MIN_HOLD_MS.load(Relaxed),
         fire_only: FIRE_ONLY.load(Relaxed),
+        autofire_enabled: AUTOFIRE_ENABLED.load(Relaxed),
         log_to_file: FILE_LOG_ENABLED.load(Relaxed),
         hotkey_toggle: TOGGLE_VK.load(Relaxed),
         notifications: NOTIFICATIONS.load(Relaxed),
@@ -475,6 +539,11 @@ fn apply_config(cfg: &config::Config) {
     }
     MIN_HOLD_MS.store(cfg.min_hold_ms, Relaxed);
     FIRE_ONLY.store(cfg.fire_only, Relaxed);
+    AUTOFIRE_ENABLED.store(cfg.autofire_enabled, Relaxed);
+    // Reload/reset is a new session: lift any synthetic button still down and
+    // abandon the current hold. The hook keeps swallowing the old physical
+    // left button until its release, so reload can never double-fire.
+    abort_autofire_hold();
     NOTIFICATIONS.store(cfg.notifications, Relaxed);
     i18n::set(cfg.language);
     FILE_LOG_ENABLED.store(cfg.log_to_file, Relaxed);
@@ -548,6 +617,10 @@ fn clear_gsi_motion() {
 /// direction keys (never a key the user is physically holding), then clear the
 /// estimator. Safe to call repeatedly; only a real transition is logged.
 fn suspend_for_gsi_pause() {
+    // The software may own the left button during a death/spectator packet:
+    // lift its synthetic press immediately and keep the old physical hold
+    // swallowed until release. A respawn must not resume firing by itself.
+    abort_autofire_hold();
     let now = Instant::now();
     let mut released = 0u8;
     let Ok(mut st) = STATE.lock() else { return };
@@ -612,6 +685,11 @@ fn restore_manual_group() -> Option<usize> {
 }
 
 fn set_last_weapon(name: Option<&str>) -> bool {
+    let interval = name
+        .and_then(weapons::gsi_autofire_interval_ms)
+        .unwrap_or(0);
+    GSI_AUTOFIRE_INTERVAL_MS.store(interval, Relaxed);
+    AUTOFIRE_WAKE.notify_all();
     if let Ok(mut last) = GSI_LAST_WEAPON.lock() {
         let old = if let Some(n) = name {
             std::mem::replace(&mut *last, n.to_string())
@@ -850,9 +928,61 @@ fn set_fire_only(v: bool) {
     );
 }
 
+fn set_autofire_enabled(v: bool) {
+    let prev = AUTOFIRE_ENABLED.swap(v, Relaxed);
+    if prev == v {
+        tray::refresh();
+        return;
+    }
+    if !v {
+        abort_autofire_hold();
+    } else {
+        AUTOFIRE_WAKE.notify_all();
+    }
+    persist_runtime_config();
+    let zh = i18n::is_zh();
+    let unavailable = v && !AUTOFIRE_HOOK_READY.load(Relaxed);
+    logln!(
+        "{}",
+        if zh {
+            format!(
+                "[托盘] 半自动武器按住连发已{}（默认关闭；仅真实 CS2 前台、本人存活、GSI 明确识别到白名单武器时替换物理左键）{}",
+                if v { "开启" } else { "关闭" },
+                if unavailable { "；鼠标钩子不可用" } else { "" }
+            )
+        } else {
+            format!(
+                "[Tray] Semi-auto hold-click: {} (off by default; replaces physical left input only with real CS2 foreground, alive local player and an explicitly whitelisted GSI weapon) {}",
+                if v { "ON" } else { "OFF" },
+                if unavailable { "; mouse hook unavailable" } else { "" }
+            )
+        }
+    );
+    tray::refresh();
+    let msg = if zh {
+        if v && unavailable {
+            "半自动按住连发：已开启，但鼠标钩子不可用，当前不会生效"
+        } else if v {
+            "半自动按住连发：已开启（需要 GSI 与白名单武器）"
+        } else {
+            "半自动按住连发：已关闭"
+        }
+    } else if v && unavailable {
+        "Semi-auto hold-click: ON, but the mouse hook is unavailable"
+    } else if v {
+        "Semi-auto hold-click: ON (requires GSI and a whitelisted weapon)"
+    } else {
+        "Semi-auto hold-click: OFF"
+    };
+    tray::notify(tr("CS2 Strafe", "CS2 急停宏"), msg, false);
+}
+
 fn toggle_enabled(enable: bool) {
     let was = ENABLED.swap(enable, Relaxed);
     if was != enable {
+        if !enable {
+            abort_autofire_hold();
+        }
         persist_runtime_config();
         let zh = i18n::is_zh();
         logln!(
@@ -1315,6 +1445,208 @@ fn send_key(scan: u16, key_up: bool) {
     }
 }
 
+/// True only while every layer allows replacing the physical left button with
+/// guarded semi-auto pulses. Unknown/offline weapons fail closed to native input.
+fn autofire_cycle_ms() -> Option<u64> {
+    if !AUTOFIRE_HOOK_READY.load(Relaxed)
+        || !AUTOFIRE_ENABLED.load(Relaxed)
+        || !ENABLED.load(Relaxed)
+        || GSI_PAUSED.load(Relaxed)
+        || !GSI_ONLINE.load(Relaxed)
+        || GSI_PRESENCE.load(Relaxed) != 1
+        || !gsi::packet_age_ms().is_some_and(|age| age <= gsi::STALE_MS)
+        || !real_cs2_in_foreground()
+        // Buy/inventory/scoreboard UIs show the system cursor. Never turn a
+        // click there into a stream of trigger pulses; pass it through instead.
+        || system_cursor_visible()
+    {
+        return None;
+    }
+    let interval = GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed);
+    (interval > 0).then_some(interval)
+}
+
+fn system_cursor_visible() -> bool {
+    let mut info = CursorInfo {
+        cb_size: std::mem::size_of::<CursorInfo>() as u32,
+        flags: 0,
+        h_cursor: ptr::null_mut(),
+        pt_screen_pos: Point { x: 0, y: 0 },
+    };
+    unsafe { GetCursorInfo(&mut info) != 0 && info.flags & CURSOR_SHOWING != 0 }
+}
+
+/// Inject only a left-button transition with no movement or wheel data.
+fn send_mouse_left(down: bool) {
+    let mut input: Input = unsafe { std::mem::zeroed() };
+    input.kind = INPUT_MOUSE;
+    input.u._mi = MouseInput {
+        dx: 0,
+        dy: 0,
+        mouse_data: 0,
+        dw_flags: if down {
+            MOUSEEVENTF_LEFTDOWN
+        } else {
+            MOUSEEVENTF_LEFTUP
+        },
+        time: 0,
+        dw_extra_info: 0,
+    };
+    unsafe {
+        SendInput(1, &input, std::mem::size_of::<Input>() as i32);
+    }
+}
+
+/// Revoke permission for the current hold and lift our pulse if down. `owned`
+/// intentionally remains set: the matching physical up stays swallowed, so a
+/// pause/death/weapon change can never leak a native shot.
+fn abort_autofire_hold() {
+    if let Ok(mut af) = AUTOFIRE_STATE.lock() {
+        af.engaged = false;
+        af.next_press = None;
+        af.release_at = None;
+        if af.injected_down {
+            // Keep the mutex across SendInput: the worker uses the same lock
+            // around every transition, so an abort can never be reordered ahead
+            // of a just-started down pulse and leave the button stuck down.
+            af.injected_down = false;
+            send_mouse_left(false);
+        }
+    }
+    AUTOFIRE_WAKE.notify_all();
+}
+
+/// Final shutdown path: unlike a temporary abort this also forgets ownership
+/// so the process can exit without waiting for a physical button release.
+fn stop_autofire_output() {
+    AUTOFIRE_SHUTDOWN.store(true, Relaxed);
+    if let Ok(mut af) = AUTOFIRE_STATE.lock() {
+        af.owned = false;
+        af.engaged = false;
+        af.next_press = None;
+        af.release_at = None;
+        if af.injected_down {
+            af.injected_down = false;
+            send_mouse_left(false);
+        }
+    }
+    AUTOFIRE_WAKE.notify_all();
+}
+
+/// Single owner of synthetic left-button pulses. Event-driven while idle; while
+/// a hold is active it wakes on release/pulse boundaries or explicit gate kicks.
+fn run_autofire_worker() {
+    let Ok(mut af) = AUTOFIRE_STATE.lock() else {
+        return;
+    };
+    loop {
+        if AUTOFIRE_SHUTDOWN.load(Relaxed) {
+            return;
+        }
+        if !af.engaged {
+            if af.injected_down {
+                af.injected_down = false;
+                af.release_at = None;
+                send_mouse_left(false);
+                continue;
+            }
+            af = AUTOFIRE_WAKE
+                .wait(af)
+                .unwrap_or_else(|poison| poison.into_inner());
+            continue;
+        }
+
+        let Some(interval_ms) = autofire_cycle_ms() else {
+            // Gate closed: stop immediately but keep intercepting the old
+            // physical hold until its up event. No automatic resume on respawn.
+            af.engaged = false;
+            af.next_press = None;
+            if af.injected_down {
+                af.injected_down = false;
+                af.release_at = None;
+                send_mouse_left(false);
+            }
+            continue;
+        };
+
+        let now = Instant::now();
+        if af.injected_down {
+            let Some(release_at) = af.release_at else {
+                af.injected_down = false;
+                send_mouse_left(false);
+                continue;
+            };
+            if now >= release_at {
+                af.injected_down = false;
+                af.release_at = None;
+                send_mouse_left(false);
+                continue;
+            }
+            let timeout = release_at.saturating_duration_since(now);
+            let (next, _) = AUTOFIRE_WAKE
+                .wait_timeout(af, timeout)
+                .unwrap_or_else(|poison| poison.into_inner());
+            af = next;
+            continue;
+        }
+
+        let due = af.next_press.unwrap_or(now);
+        if now >= due {
+            af.injected_down = true;
+            af.release_at = Some(now + Duration::from_millis(AUTOFIRE_PULSE_MS));
+            af.next_press = Some(now + Duration::from_millis(interval_ms));
+            send_mouse_left(true);
+            continue;
+        }
+        let timeout = due.saturating_duration_since(now);
+        let (next, _) = AUTOFIRE_WAKE
+            .wait_timeout(af, timeout)
+            .unwrap_or_else(|poison| poison.into_inner());
+        af = next;
+    }
+}
+
+/// WH_MOUSE_LL callback. Physical left events are observed globally, but only a
+/// physical down already cleared by `autofire_cycle_ms` is replaced. Injected
+/// pulses (ours and other software's) pass through untouched. A swallowed down
+/// owns its matching up even if autofire later closes its gate.
+unsafe extern "system" fn low_level_mouse_proc(
+    code: i32,
+    w_param: WPARAM,
+    l_param: LPARAM,
+) -> LRESULT {
+    if code == HC_ACTION && l_param != 0 {
+        let ms = &*(l_param as *const MsllHookStruct);
+        let injected = ms.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) != 0;
+        let w = w_param as u32;
+        if !injected && (w == WM_LBUTTONDOWN || w == WM_LBUTTONUP) {
+            if let Ok(mut af) = AUTOFIRE_STATE.lock() {
+                if w == WM_LBUTTONDOWN {
+                    if af.owned {
+                        return 1;
+                    }
+                    if autofire_cycle_ms().is_some() {
+                        af.owned = true;
+                        af.engaged = true;
+                        af.injected_down = false;
+                        af.release_at = None;
+                        af.next_press = Some(Instant::now());
+                        AUTOFIRE_WAKE.notify_all();
+                        return 1;
+                    }
+                } else if af.owned {
+                    af.owned = false;
+                    af.engaged = false;
+                    af.next_press = None;
+                    AUTOFIRE_WAKE.notify_all();
+                    return 1;
+                }
+            }
+        }
+    }
+    CallNextHookEx(ptr::null_mut(), code, w_param, l_param)
+}
+
 static CS2_PID: AtomicU32 = AtomicU32::new(0);
 static ANY_FOREGROUND: AtomicBool = AtomicBool::new(false);
 
@@ -1369,11 +1701,10 @@ fn refresh_cs2_pid() {
     }
 }
 
-/// 只比较前台窗口的 PID 与缓存的 cs2.exe PID，热路径上不再打开进程/读路径。
-fn cs2_in_foreground() -> bool {
-    if ANY_FOREGROUND.load(Relaxed) {
-        return true; // 测试模式：不限制前台进程
-    }
+/// Actual CS2 foreground check, ignoring the keyboard-only --any test bypass.
+/// Mouse autofire must never start clicking on a desktop, terminal or game menu
+/// merely because the diagnostic flag is set.
+fn real_cs2_in_foreground() -> bool {
     let cs2 = CS2_PID.load(Relaxed);
     if cs2 == 0 {
         return false;
@@ -1387,6 +1718,11 @@ fn cs2_in_foreground() -> bool {
         GetWindowThreadProcessId(hwnd, &mut pid);
         pid == cs2
     }
+}
+
+/// 只比较前台窗口的 PID 与缓存的 cs2.exe PID，热路径上不再打开进程/读路径。
+fn cs2_in_foreground() -> bool {
+    ANY_FOREGROUND.load(Relaxed) || real_cs2_in_foreground()
 }
 
 /// 自旋到指定时刻：先粗睡到截止前 2ms，最后 2ms 自旋，抬起时刻误差压到微秒级。
@@ -2044,6 +2380,38 @@ fn main() {
             timeEndPeriod(1);
             std::process::exit(1);
         }
+        // Optional second hook enables hold-click for whitelisted semi-autos.
+        // Its failure never takes down the always-available keyboard macro.
+        let mouse_hook = SetWindowsHookExW(
+            WH_MOUSE_LL,
+            Some(low_level_mouse_proc),
+            GetModuleHandleW(ptr::null()),
+            0,
+        );
+        let autofire_worker_ok = if mouse_hook.is_null() {
+            logerr!(
+                "[Autofire] Mouse hook unavailable (error {}); semi-auto hold-click will pass mouse input through. Keyboard macro continues.",
+                GetLastError()
+            );
+            false
+        } else {
+            match thread::Builder::new()
+                .name("cs2-autofire-pulse".into())
+                .spawn(run_autofire_worker)
+            {
+                Ok(_) => true,
+                Err(e) => {
+                    logerr!("[Autofire] Could not start pulse worker: {e}; semi-auto hold-click disabled.");
+                    false
+                }
+            }
+        };
+        AUTOFIRE_HOOK_READY.store(autofire_worker_ok, Relaxed);
+        if autofire_worker_ok {
+            logln!(
+                "[Autofire] Mouse hook and pulse worker ready (off by default; enable in tray)."
+            );
+        }
         if legacy_fixed_flag {
             logln!("{}", tr("[Compat] fixed / --fixed has been removed; fixed mode is not offered. Timing is always calculated automatically from estimated speed.", "[兼容] fixed / --fixed 已移除，固定模式不再提供；当前始终按估速自动计算时长。"));
         }
@@ -2067,6 +2435,9 @@ fn main() {
             if FIRE_ONLY.load(Relaxed) {
                 logln!("触发范围：仅按住鼠标左键（开火）时响应松键。");
             }
+            if AUTOFIRE_ENABLED.load(Relaxed) {
+                logln!("半自动按住连发：已开启。仅真实 CS2 前台、本人存活且 GSI 明确识别白名单武器时替换物理左键；R8/CZ75-Auto/XM1014/Zeus 与其他武器原样通过。");
+            }
             if any {
                 logln!(
                     "[测试模式] 不限制前台进程：可在记事本里按住 W 再松开，应出现一个短促的 s。"
@@ -2085,6 +2456,9 @@ fn main() {
             logln!("Hotkey: {toggle} enable/pause (the only hotkey; double-click the tray icon does the same). Manual tap tuning is removed; use this group's presets or Reset config.");
             if FIRE_ONLY.load(Relaxed) {
                 logln!("Trigger scope: release is handled only while the left mouse button (fire) is held.");
+            }
+            if AUTOFIRE_ENABLED.load(Relaxed) {
+                logln!("Semi-auto hold-click: ON. Physical left input is replaced only with real CS2 foreground, an alive local player and an explicitly whitelisted GSI weapon; R8/CZ75-Auto/XM1014/Zeus and all other weapons pass through.");
             }
             if any {
                 logln!("[Test mode] Foreground process is unrestricted: hold W then release in Notepad to see a short injected s.");
@@ -2113,7 +2487,11 @@ fn main() {
             }
             DispatchMessageW(&msg);
         }
+        stop_autofire_output();
         release_all_injected();
+        if !mouse_hook.is_null() {
+            UnhookWindowsHookEx(mouse_hook);
+        }
         UnhookWindowsHookEx(hook);
         timeEndPeriod(1);
         tray::remove_icon();
@@ -2320,9 +2698,15 @@ mod tests {
         // Explicit local first person: AK -> 215, then M4A4 (weapon_m4a1) -> 225.
         on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_ak47")));
         assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+        assert_eq!(
+            GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed),
+            0,
+            "automatic rifles are never on the semi-auto hold-click whitelist"
+        );
         assert!(GSI_AUTO_ACTIVE.load(Relaxed) && GSI_ONLINE.load(Relaxed));
         on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_m4a1")));
         assert_eq!(ACTIVE_GROUP.load(Relaxed), 5);
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 0);
         assert_eq!(weapons::SPEED_GROUPS[ACTIVE_GROUP.load(Relaxed)].speed, 225);
         assert_eq!(
             MANUAL_GROUP.load(Relaxed),
@@ -2395,6 +2779,25 @@ mod tests {
         on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_future_unknown")));
         assert!(!GSI_AUTO_ACTIVE.load(Relaxed));
         assert_eq!(ACTIVE_GROUP.load(Relaxed), 7);
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 0);
+
+        // Autofire cadence is cached independently of the held-speed group and
+        // remains available in manual grouping mode too. Dead/spectator packets
+        // and missing weapons clear it; automatic guns always cache zero.
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_p250")));
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 150);
+        assert_eq!(ACTIVE_GROUP.load(Relaxed), 2);
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_revolver")));
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 0);
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_xm1014")));
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 0);
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_nova")));
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 880);
+        on_gsi_observation(obs(gsi::Presence::Dead, Some("weapon_nova")));
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 0);
+        on_gsi_observation(obs(gsi::Presence::Alive, Some("weapon_ak47")));
+        assert!(!GSI_PAUSED.load(Relaxed));
+        assert_eq!(GSI_AUTOFIRE_INTERVAL_MS.load(Relaxed), 0);
 
         // Selecting a numeric group explicitly turns Auto detect & switch OFF,
         // saves it as the manual group and keeps it effective across heartbeats.

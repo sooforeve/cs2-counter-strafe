@@ -229,6 +229,29 @@ pub fn gsi_state_dependent(name: &str) -> bool {
     )
 }
 
+/// CS2 GSI names of semi-automatic weapons that benefit from repeated trigger
+/// pulses while the physical fire button is held. This is an explicit whitelist:
+/// automatic pistols/SMGs/rifles, R8, CZ75-Auto, XM1014, Zeus and unknown names
+/// deliberately return None and keep their normal native input behaviour.
+pub fn gsi_autofire_interval_ms(name: &str) -> Option<u64> {
+    let name = name.trim().to_ascii_lowercase();
+    // Nominal trigger-to-trigger cycles in milliseconds, with no extra margin.
+    match name.as_str() {
+        "weapon_glock" => Some(150),
+        "weapon_hkp2000" => Some(170),      // P2000
+        "weapon_usp_silencer" => Some(170), // USP-S
+        "weapon_elite" => Some(120),        // Dual Berettas
+        "weapon_p250" => Some(150),
+        "weapon_fiveseven" => Some(150),
+        "weapon_tec9" => Some(120),
+        "weapon_deagle" => Some(225),
+        "weapon_nova" => Some(880),     // pump cycle
+        "weapon_sawedoff" => Some(850), // pump cycle
+        "weapon_mag7" => Some(850),     // pump cycle
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +397,44 @@ mod tests {
         // SSG 08 moves at 230 u/s in both scope slots according to weapon_speeds.csv.
         assert_eq!(gsi_weapon_group("weapon_ssg08"), Some(4));
         assert!(!gsi_state_dependent("weapon_ssg08"));
+    }
+
+    #[test]
+    fn autofire_whitelist_is_explicit_and_excludes_full_auto_and_unknown_weapons() {
+        let eligible = [
+            ("weapon_glock", 150),
+            ("weapon_hkp2000", 170),
+            ("weapon_usp_silencer", 170),
+            ("weapon_elite", 120),
+            ("weapon_p250", 150),
+            ("weapon_fiveseven", 150),
+            ("weapon_tec9", 120),
+            ("weapon_deagle", 225),
+            ("weapon_nova", 880),
+            ("weapon_sawedoff", 850),
+            ("weapon_mag7", 850),
+        ];
+        for (name, ms) in eligible {
+            assert_eq!(gsi_autofire_interval_ms(name), Some(ms), "{name}");
+            assert_eq!(
+                gsi_autofire_interval_ms(&format!("  {}  ", name.to_ascii_uppercase())),
+                Some(ms)
+            );
+        }
+        for excluded in [
+            "weapon_revolver",
+            "weapon_cz75a",
+            "weapon_xm1014",
+            "weapon_taser",
+            "weapon_ak47",
+            "weapon_m4a1_silencer",
+            "weapon_mac10",
+            "weapon_awp",
+            "weapon_knife",
+            "weapon_pistol_future_unknown",
+            "",
+        ] {
+            assert_eq!(gsi_autofire_interval_ms(excluded), None, "{excluded}");
+        }
     }
 }

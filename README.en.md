@@ -72,20 +72,26 @@ This is a theoretical starting point, not Valve's server source, and the presets
 
 ## GSI Auto Selection and Pause
 
-With the bundled cfg installed, the program receives game state that CS2 sends voluntarily to the local loopback address. It does not read memory or inject through GSI. **Auto detect & switch** (`gsi_auto_group`, enabled by default) at the top of the tray's **Held-speed group** menu is the only GSI switch:
+With the bundled cfg installed, the program only reads state that CS2 sends to the local loopback address. It does not read memory or inject through GSI. **Auto detect & switch** (`gsi_auto_group`, on by default) at the top of **Held-speed group** controls automatic selection: while the local player is explicitly alive, it selects the ordinary group for the held weapon. Turning it off uses the manual group; death, spectating and non-first-person views also fall back to it.
 
-- Only when a snapshot explicitly reports the local player as `playing` with `health > 0` does automatic mode map the currently held weapon to its **ordinary** group. On local death, spectating, or a non-first-person state such as a menu, automatic selection stops and the saved manual fallback is restored.
-- While automatic mode is on, the tray tooltip shows **Auto** (Chinese UI: **自动**) in the u/s position instead of the automatically detected numeric speed. The mode label remains even when paused or offline.
-- In manual mode GSI still tracks the real local held weapon but does not change the active group. Turning Auto back on selects a group immediately if an alive local weapon is already known; otherwise it waits for the next alive snapshot. Runtime groups chosen automatically are not saved to the INI; `active_speed` always stores the manual fallback.
-- GSI reports weapon names, not scope state or whether the R8 is charging. Automatic mapping therefore uses only ordinary groups: AWP 200, G3SG1/SCAR-20 215, AUG 220, SG 553 210 and R8 220. For scoped groups or an R8 charge, choose the matching numeric group manually. SSG 08 is 230 both scoped and unscoped and needs no distinction.
+GSI reports weapon names only, not scope state or whether R8 is charging, so those states need a manual group. Runtime groups chosen automatically are never saved.
 
-The GSI receiver and local death/spectator pause protection are always enabled, independently of the Auto switch. Death or spectating immediately closes the input gate, releases macro-owned injected keys not physically held by the user, and clears estimated velocity and partial release history. A manual pause takes precedence: respawn clears only the GSI pause layer and never changes the main enable switch or saved config. Going more than 3500 ms without a valid snapshot is treated as offline. Without the cfg, after a timeout, with no current weapon or with an unknown weapon, the manual fallback applies. A direction key held physically throughout death must be pressed again after respawn; pre-death momentum is not inherited.
+The GSI receiver and death/spectator pause are always enabled, regardless of Auto. Pausing the local player immediately releases injected keys and clears estimated velocity; respawning never overrides a manual pause. The manual fallback applies without the cfg, after 3500 ms without a valid snapshot, with no current weapon or with an unknown weapon. See [CHANGELOG.md](CHANGELOG.md) for details (Chinese).
 
-Legacy `gsi_enabled` and `gsi_pause_on_death` keys are ignored and no longer written; `gsi_auto_group = false` is a valid manual mode. See [CHANGELOG.md](CHANGELOG.md) for detailed behavior and validation limits (Chinese).
+## Semi-auto hold-click
+
+Enable **Hold-click semi-auto weapons (hold left mouse button)** in the tray (`autofire_enabled`, OFF by default). While the local player is alive and GSI identifies one of these weapons, holding physical left emits clicks at the nominal fire cycle:
+
+- Pistols: Glock-18 (150 ms), P2000 / USP-S (170 ms), Dual Berettas (120 ms), P250 / Five-SeveN (150 ms), Tec-9 (120 ms), Desert Eagle (225 ms).
+- Pump shotguns: Nova (880 ms), Sawed-Off / MAG-7 (850 ms).
+
+Intervals are nominal press-to-press cycles with no extra margin; each injected press lasts 15 ms. R8, CZ75-Auto, XM1014, Zeus, automatic weapons and unknown or offline weapons keep native input. The bundled GSI cfg is required, but Auto detect & switch may be off.
+
+Output requires the master switch, real CS2 foreground focus, a hidden system cursor and a fresh GSI snapshot; clicks pass through in cursor-visible screens such as buy menus. Releasing left, pausing, dying/spectating, switching to a non-whitelisted weapon or losing focus stops output immediately, and a revoked hold never resumes by itself. Every pulse is a separate press/release, so effects bound to `mouse1` (such as `+sens_fire`) fire once per pulse. This feature does not rewrite game cfg files, and its per-weapon timing has not yet been tuned against live CS2 measurements.
 
 ## Configuration and Build
 
-The config lives next to the executable as `cs2-counter-strafe.ini`; if that directory is read-only it falls back to `%APPDATA%\cs2-counter-strafe\config.ini`. All options with bilingual comments are shown in [config.example.ini](config.example.ini). The tray also provides fire-only triggering, notification hints, interface language, config reload, logs, About and reset. Reset restores AK-47 Balanced, English, notifications on and Auto detect on.
+The config lives next to the executable as `cs2-counter-strafe.ini`; if that directory is read-only it falls back to `%APPDATA%\cs2-counter-strafe\config.ini`. All options with bilingual comments are shown in [config.example.ini](config.example.ini). The tray also provides fire-only triggering, semi-auto hold-click, notification hints, interface language, config reload, logs, About and reset. Reset restores AK-47 Balanced, English, notifications on, Auto detect on and hold-click off.
 
 Windows 10/11 x64 and the Rust MSVC toolchain are required. Normal privileges are sufficient; if CS2 runs as administrator, run this program at the same level. CLI: `cs2-counter-strafe.exe [any] [console] [--no-tray]`.
 
